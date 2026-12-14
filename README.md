@@ -29,13 +29,15 @@ docs/       kontrak-endpoint.md: format JSON tiap endpoint ringkasan
 deploy/     paket siap upload per aplikasi + CARA-PASANG.txt
 ```
 
-## Menjalankan
+## Menjalankan (tanpa setup manual)
+
+Cukup jalankan satu perintah di folder root (atau klik dua kali `mulai.bat` di Windows):
 
 ```
-cd frontend
-npm install
-npm run dev -- --port 5181
+npm start
 ```
+
+Skrip otomatis menginstal dependency yang belum ada, membuat `.env` + SQLite database lokal kalau belum ada, menjalankan migrasi & data awal, lalu menyalakan backend (`http://127.0.0.1:8001`) dan frontend (`http://localhost:5181`).
 
 Akun demo: `admin/admin`, `hrd/hrd`, `finance/finance`, `finance2/finance2`, `finance3/finance3`, `ops/ops`.
 

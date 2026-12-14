@@ -1,0 +1,8 @@
+{
+  "name": "skmi-portal",
+  "private": true,
+  "scripts": {
+    "start": "node scripts/dev.mjs",
+    "dev": "node scripts/dev.mjs"
+  }
+}
