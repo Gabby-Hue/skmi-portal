@@ -1,0 +1,433 @@
+import { createContext, useContext, useEffect, useState } from 'react'
+import GridLayout, { useContainerWidth, verticalCompactor } from 'react-grid-layout'
+import 'react-grid-layout/css/styles.css'
+import { SEED } from './seed'
+import { METRICS, SOURCES, canSee, loadSummary, rupiah } from './connectors'
+
+// The signed-in user, so blocks can hide data sources the role may not see.
+const UserCtx = createContext(null)
+import { COLS, SWATCHES, ICON_NAMES, Icon, TEMPLATES, LAYOUTS } from './graphics'
+
+// shortcut: data in localStorage + plaintext demo passwords, prototype only. Upgrade to Laravel API + hashed auth before real use.
+const KEY = 'skmi-portal-v1'
+const uid = () => Math.random().toString(36).slice(2, 9)
+const today = () => new Date().toISOString().slice(0, 10)
+
+const load = () => { try { return JSON.parse(localStorage.getItem(KEY)) || SEED } catch { return SEED } }
+
+// Status words get a colour chip; colour carries a real state only (PCM DESIGN.md).
+const STATUS = { Aktif: 'ok', Lunas: 'ok', Selesai: 'ok', Perpanjang: 'warn', Pending: 'warn', Interview: 'warn', 'Tes teknis': 'warn', Kedaluwarsa: 'bad', Telat: 'bad' }
+
+const TYPES = {
+  text: { label: 'Teks', ico: 't_text', w: 8, h: 8, make: () => ({ title: 'Catatan', body: '' }) },
+  heading: { label: 'Judul besar', ico: 't_heading', w: 8, h: 6, make: () => ({ text: 'Judul', bg: '#1d4ed8', fg: '#ffffff', size: 'l', frameless: true }) },
+  links: { label: 'Tautan Drive', ico: 't_link', w: 6, h: 8, make: () => ({ title: 'Tautan', links: [['Folder Drive', 'https://drive.google.com']] }) },
+  table: { label: 'Tabel', ico: 't_table', w: 12, h: 10, make: () => ({ title: 'Tabel', rows: [['Kolom 1', 'Kolom 2'], ['', '']] }) },
+  timeline: { label: 'Timeline', ico: 'calendar', w: 8, h: 10, make: () => ({ title: 'Timeline', items: [[today(), 'Kegiatan']] }) },
+  image: { label: 'Gambar', ico: 't_image', w: 8, h: 10, make: () => ({ title: 'Gambar', src: '', frameless: true }) },
+  embed: { label: 'Embed', ico: 't_embed', w: 12, h: 16, make: () => ({ title: 'Embed', url: '' }) },
+  data: { label: 'Data aplikasi', ico: 'chart', w: 6, h: 6, make: () => ({ title: 'Data aplikasi', metric: '' }) },
+  shortcuts: { label: 'Shortcut sub menu', ico: 't_grid', w: 24, h: 6, make: () => ({ title: 'Sub menu' }) },
+  // Graphic elements (Canva "Elements"): no title bar, colour via the accent swatch.
+  shape: { group: 'grafis', label: 'Bentuk', ico: 't_shape', w: 6, h: 6, make: () => ({ shape: 'rect', text: '', bg: '#1d4ed8', fg: '#ffffff', frameless: true }) },
+  divider: { group: 'grafis', label: 'Garis', ico: 't_line', w: 24, h: 1, minH: 1, make: () => ({ thick: 2, dashed: false, accent: '#cbd5e1', frameless: true }) },
+  sticker: { group: 'grafis', label: 'Stiker ikon', ico: 'star', w: 3, h: 4, make: () => ({ icon: 'check', accent: '#1d4ed8', frameless: true }) },
+  badge: { group: 'grafis', label: 'Label', ico: 't_tag', w: 4, h: 2, minH: 1, make: () => ({ text: 'Label', bg: '#fef3c7', fg: '#78350f', frameless: true }) },
+  progress: { group: 'grafis', label: 'Progress', ico: 't_bar', w: 8, h: 3, make: () => ({ label: 'Progres', value: 60, accent: '#1d4ed8', frameless: true }) },
+  quote: { group: 'grafis', label: 'Kutipan', ico: 't_quote', w: 10, h: 5, make: () => ({ text: 'Tulis kutipan atau info penting di sini.', author: '', accent: '#f26b3a', frameless: true }) },
+}
+// These types take the swatch as an accent colour instead of filling the card.
+const ACCENT = new Set(['divider', 'sticker', 'progress', 'quote'])
+const NOTITLE = new Set(['heading', 'image', 'shape', 'divider', 'sticker', 'badge', 'progress', 'quote'])
+
+// First top-left gap on the grid where a w x h block fits without overlapping.
+export const freeSpot = (blocks, w, h) => {
+  for (let y = 0; ; y++) for (let x = 0; x + w <= COLS; x++)
+    if (!blocks.some(b => x < b.x + b.w && b.x < x + w && y < b.y + b.h && b.y < y + h)) return { x, y }
+}
+console.assert(JSON.stringify(freeSpot([{ x: 0, y: 0, w: 4, h: 4 }], 4, 4)) === '{"x":4,"y":0}', 'freeSpot')
+
+export default function App() {
+  const [db, setDb] = useState(load)
+  const [user, setUser] = useState(() => db.users.find(u => u.id === sessionStorage.getItem('uid')) || null)
+  const [viewId, setViewId] = useState(null) // admin can inspect another account, read-only
+  const [pageId, setPageId] = useState(null)
+  const [editing, setEditing] = useState(false)
+  const [sel, setSel] = useState(null) // block open in the side inspector
+  const [picker, setPicker] = useState(null) // 'row' | 'block' | { fill: slotId }
+  const [navOpen, setNavOpen] = useState(false) // phone drawer
+  useEffect(() => setNavOpen(false), [pageId, viewId])
+  // Phone top bar hides while scrolling down and returns on any scroll up.
+  const [barHidden, setBarHidden] = useState(false)
+  useEffect(() => {
+    let last = scrollY
+    const on = () => { const y = scrollY; if (Math.abs(y - last) > 6) { setBarHidden(y > last && y > 60); last = y } }
+    addEventListener('scroll', on, { passive: true }); return () => removeEventListener('scroll', on)
+  }, [])
+  const [dialog, setDialog] = useState(null)
+  const [closed, setClosed] = useState(new Set()) // collapsed menus in the sidebar
+  const toggle = id => setClosed(s => { const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n })
+  const ask = (title, body, run) => setDialog({ title, body, run })
+  useEffect(() => localStorage.setItem(KEY, JSON.stringify(db)), [db])
+
+  if (!user) return <Login users={db.users} onLogin={u => { sessionStorage.setItem('uid', u.id); setUser(u) }} />
+
+  const ownerId = (user.admin && viewId) || user.id
+  const owner = db.users.find(u => u.id === ownerId)
+  const own = ownerId === user.id
+  const menus = db.spaces[ownerId] || []
+  // A menu has its own canvas (its landing page); pageId may point at a menu or at one of its sub menus.
+  const selMenu = menus.find(m => m.id === pageId)
+  const menu = selMenu || menus.find(m => m.pages.some(p => p.id === pageId)) || menus[0]
+  const page = selMenu || menu?.pages.find(p => p.id === pageId) || menu
+  const isMenuView = !!page && page === menu
+
+  const save = fn => setDb(d => { const c = structuredClone(d); c.spaces[user.id] ??= []; fn(c.spaces[user.id]); return c })
+  const editPage = fn => save(ms => { const p = [...ms, ...ms.flatMap(m => m.pages)].find(p => p.id === page.id); p.blocks ??= []; fn(p) })
+  const addMenu = t => { const id = uid(); save(ms => ms.push({ id, title: t, pages: [], blocks: [{ id: uid(), type: 'shortcuts', x: 0, y: 0, w: COLS, h: 6, title: 'Sub menu' }] })); setPageId(id) }
+  const addPage = (menuId, t) => { const id = uid(); save(ms => ms.find(m => m.id === menuId).pages.push({ id, title: t, blocks: [] })); setPageId(id) }
+  const isEditing = own && editing
+  const selBlock = page?.blocks?.find(b => b.id === sel)
+  const changeBlock = nb => editPage(p => { p.blocks = p.blocks.map(b => b.id === nb.id ? nb : b) })
+  // A row preset drops n empty slots side by side under everything else; each slot is then filled with a block type.
+  const bottom = p => Math.max(0, ...p.blocks.map(b => b.y + b.h))
+  // New content lands at the bottom, so bring it into view instead of adding it silently off-screen.
+  const reveal = id => setTimeout(() => document.querySelector(`[data-bid="${id}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 120)
+  const addRow = cols => { const ids = cols.map(uid); editPage(p => { const y = bottom(p); let x = 0; cols.forEach((w, k) => { p.blocks.push({ id: ids[k], type: 'empty', x, y, w, h: 10 }); x += w }) }); reveal(ids[0]) }
+  const addTemplate = key => { const ids = TEMPLATES[key].blocks.map(uid); editPage(p => { const y = bottom(p); TEMPLATES[key].blocks.forEach((b, k) => p.blocks.push({ ...b, id: ids[k], y: b.y + y })) }); reveal(ids[0]) }
+  const addBlock = type => { const id = uid(); editPage(p => { const { w, h } = TYPES[type]; p.blocks.push({ id, type, ...freeSpot(p.blocks, w, h), w, h, ...TYPES[type].make() }) }); setSel(id); reveal(id) }
+  const fillSlot = (slotId, type) => { editPage(p => { p.blocks = p.blocks.map(b => b.id === slotId ? { id: b.id, x: b.x, y: b.y, w: b.w, type, ...TYPES[type].make(), // graphics shrink to their natural height; content keeps the slot size
+        h: TYPES[type].group === 'grafis' ? Math.min(b.h, TYPES[type].h) : b.h } : b) }); setSel(slotId) }
+
+  return (
+    <UserCtx.Provider value={user}>
+    <div className={'shell' + (navOpen ? ' nav-open' : '')}>
+      <div className={'topbar' + (barHidden && !navOpen ? ' hidden' : '')}>
+        <button className="burger" aria-label={navOpen ? 'Tutup menu' : 'Buka menu'} aria-expanded={navOpen} onClick={() => setNavOpen(!navOpen)}><span /><span /><span /></button>
+        <b>{page?.title || 'SKMI Group'}</b>
+      </div>
+      {navOpen && <div className="scrim" onClick={() => setNavOpen(false)} />}
+      <aside>
+        <div className="brand">SKMI Group<small>{owner.name}, {owner.division}</small></div>
+        {user.admin && <label className="viewas">Lihat portal akun
+          <select value={ownerId} onChange={e => { setViewId(e.target.value); setPageId(null) }}>
+            {db.users.map(u => <option key={u.id} value={u.id}>{u.name} ({u.division})</option>)}
+          </select>
+        </label>}
+        <div className="navs" onClick={e => e.target.closest('.item, .menu-title') && !e.target.closest('.chevbtn, .x, input') && setNavOpen(false)}>
+          {menus.map(m => (
+            <nav key={m.id}>
+              <div className={'menu-title' + (m.id === page?.id ? ' active' : m.id === menu?.id ? ' current' : '')} role="button" tabIndex={0} onClick={() => { setPageId(m.id); closed.has(m.id) && toggle(m.id) }} onKeyDown={e => e.key === 'Enter' && setPageId(m.id)}>
+                <span className="chevbtn" role="button" tabIndex={0} aria-expanded={!closed.has(m.id)} aria-label={(closed.has(m.id) ? 'Buka ' : 'Tutup ') + m.title} onClick={e => { e.stopPropagation(); toggle(m.id) }} onKeyDown={e => { if (e.key === 'Enter') { e.stopPropagation(); toggle(m.id) } }}><span className={'chev' + (closed.has(m.id) ? '' : ' open')} /></span>
+                {own ? <Editable value={m.title} onSave={t => save(ms => { ms.find(x => x.id === m.id).title = t })} /> : <span>{m.title}</span>}
+                {own && <button className="x" title="Hapus menu" onClick={e => { e.stopPropagation(); ask(`Hapus menu ${m.title}?`, 'Semua sub menu dan isinya ikut terhapus.', () => save(ms => ms.splice(ms.findIndex(x => x.id === m.id), 1))) }}>&times;</button>}
+              </div>
+              {!closed.has(m.id) && <div className="subs">{m.pages.map(p => (
+                <div key={p.id} className={'item' + (p.id === page?.id ? ' active' : '')} onClick={() => setPageId(p.id)}>
+                  {own ? <Editable value={p.title} onSave={t => save(ms => { ms.find(x => x.id === m.id).pages.find(q => q.id === p.id).title = t })} /> : <span>{p.title}</span>}
+                  {own && <button className="x" title="Hapus sub menu" onClick={e => { e.stopPropagation(); ask(`Hapus ${p.title}?`, 'Semua blok di halaman ini ikut terhapus.', () => save(ms => { const x = ms.find(x => x.id === m.id); x.pages = x.pages.filter(q => q.id !== p.id) })) }}>&times;</button>}
+                </div>
+              ))}
+              {own && <AddInline label="+ Sub menu" placeholder="Nama sub menu" onAdd={t => addPage(m.id, t)} />}</div>}
+            </nav>
+          ))}
+          {own && <AddInline label="+ Menu baru" placeholder="Nama menu, misal HRD GA" onAdd={addMenu} strong />}
+        </div>
+        <div className="me">
+          <div><b>{user.name}</b><small>{user.admin ? 'Administrator' : user.division}</small></div>
+          <button className="ghost xs" onClick={() => { sessionStorage.removeItem('uid'); setUser(null); setViewId(null) }}>Keluar</button>
+        </div>
+      </aside>
+
+      <main>
+        {!page ? (
+          <div className="start">
+            {!own ? <p className="muted">{owner.name} belum menyusun portal.</p>
+              : !menu ? <><h2>Buat menu pertama</h2><p className="muted">Menu adalah kelompok, misal HRD GA. Di dalamnya ada sub menu seperti Legalitas atau Timeline.</p>
+                  <AddInline open placeholder="Nama menu, misal HRD GA" onAdd={addMenu} /></>
+              : null}
+          </div>
+        ) : <>
+          <div className="pagehead">
+            <div><small className="muted">{isMenuView ? 'Menu' : menu.title}</small><h1>{page.title}</h1></div>
+            {own ? <button onClick={() => { setEditing(!editing); setSel(null) }}>{editing ? 'Selesai' : 'Edit layout'}</button> : <span className="badge">Hanya lihat</span>}
+          </div>
+          {isEditing && <div className="palette" role="toolbar" aria-label="Tambah ke kanvas">
+            <button className="ghost" onClick={() => setPicker('row')}><Icon name="t_grid" className="btnico" />Tambah baris</button>
+            <button className="ghost" onClick={() => setPicker('block')}><Icon name="t_shape" className="btnico" />Tambah elemen</button>
+            <select value="" aria-label="Pakai template" onChange={e => e.target.value && addTemplate(e.target.value)}>
+              <option value="">Template</option>
+              {Object.entries(TEMPLATES).map(([k, t]) => <option key={k} value={k}>{t.label}</option>)}
+            </select>
+          </div>}
+          <Canvas key={page.id} blocks={page.blocks || []} editable={isEditing} ask={ask} subs={menu.pages} go={setPageId} sel={selBlock?.id} onSelect={setSel} onFill={id => setPicker({ fill: id })}
+            onLayout={l => editPage(p => { p.blocks = p.blocks.map(b => { const g = l.find(x => x.i === b.id); return g ? { ...b, x: g.x, y: g.y, w: g.w, h: g.h } : b }) })}
+            onChange={changeBlock}
+            onDelete={id => { editPage(p => { p.blocks = p.blocks.filter(b => b.id !== id) }); setSel(null) }} />
+        </>}
+      </main>
+      {isEditing && selBlock && <div className="inspector" role="complementary" aria-label="Pengaturan blok">
+        <div className="inspector-head"><b>Atur blok</b><button className="ghost xs" onClick={() => setSel(null)}>Tutup</button></div>
+        <Block key={selBlock.id} b={selBlock} mode="inspector" subs={menu.pages} go={setPageId} onChange={changeBlock} />
+      </div>}
+      {picker && <Picker kind={picker === 'row' ? 'row' : 'block'} onClose={() => setPicker(null)}
+        onRow={cols => { addRow(cols); setPicker(null) }}
+        onBlock={type => { picker.fill ? fillSlot(picker.fill, type) : addBlock(type); setPicker(null) }} />}
+      {dialog && <Dialog title={dialog.title} body={dialog.body} onYes={dialog.run} onClose={() => setDialog(null)} />}
+    </div>
+    </UserCtx.Provider>
+  )
+}
+
+function Dialog({ title, body, onYes, onClose }) {
+  useEffect(() => { const k = e => e.key === 'Escape' && onClose(); addEventListener('keydown', k); return () => removeEventListener('keydown', k) }, [onClose])
+  return (
+    <div className="backdrop" onClick={onClose}>
+      <div className="dialog" role="dialog" aria-modal="true" aria-labelledby="dlg-t" onClick={e => e.stopPropagation()}>
+        <h2 id="dlg-t">{title}</h2>
+        <p className="muted">{body}</p>
+        <div className="dialog-acts">
+          <button className="ghost" autoFocus onClick={onClose}>Batal</button>
+          <button className="danger-fill" onClick={() => { onYes(); onClose() }}>Hapus</button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+// Column guides drawn behind the grid in edit mode, matching the 24 columns and 10px gutters exactly.
+const guides = width => { const g = width < 700 ? 4 : 10, col = (width - g * (COLS + 1)) / COLS; return { backgroundImage: `repeating-linear-gradient(to right, transparent 0 ${g}px, rgba(29,78,216,.06) ${g}px ${col + g}px)`, backgroundPositionX: 0 } }
+
+function Canvas({ blocks: all, editable, onLayout, onChange, onDelete, ask, subs, go, sel, onSelect, onFill }) {
+  const { width, containerRef, mounted } = useContainerWidth()
+  // Rule: blocks always float up (vertical compaction) so no row is left empty; empty slots take no space when viewing.
+  const blocks = editable ? all : all.filter(b => b.type !== 'empty')
+  const layout = blocks.map(b => ({ i: b.id, x: b.x, y: b.y, w: b.w, h: b.h, minW: 1, minH: TYPES[b.type]?.minH || 2 }))
+  const same = l => l.every(g => { const b = blocks.find(x => x.id === g.i); return b && b.x === g.x && b.y === g.y && b.w === g.w && b.h === g.h })
+  const render = b => <Block b={b} editable={editable} selected={sel === b.id} onSelect={() => onSelect(b.id)} onFill={() => onFill(b.id)} subs={subs} go={go} onChange={onChange} onDelete={() => b.type === 'empty' ? onDelete(b.id) : ask(`Hapus ${b.title}?`, 'Blok ini akan dihapus dari kanvas.', () => onDelete(b.id))} />
+  // Phones keep the laptop layout: same 24 columns and positions, columns just get narrower; text is set smaller.
+  const compact = mounted && width < 700
+  return (
+    <div ref={containerRef} className={'canvas' + (editable ? ' editable' : '') + (compact ? ' compact' : '')} style={editable && width ? guides(width) : undefined}>
+      {!blocks.length && editable && <div className="blank">Pilih baris atau blok di atas, lalu geser dan tarik sudutnya untuk atur ukuran.</div>}
+      {mounted && <GridLayout width={width} layout={layout} compactor={verticalCompactor} gridConfig={{ cols: COLS, rowHeight: 16, margin: compact ? [4, 10] : [10, 10] }}
+        dragConfig={{ enabled: editable, handle: '.drag', cancel: 'button,input,textarea,select,label,a,.stylepanel' }}
+        resizeConfig={{ enabled: editable, handles: ['se', 'e', 's', 'w', 'n', 'sw', 'ne', 'nw'] }}
+        onLayoutChange={l => editable && !same(l) && onLayout(l)}>
+        {blocks.map(b => <div key={b.id} data-bid={b.id}>{render(b)}</div>)}
+      </GridLayout>}
+    </div>
+  )
+}
+
+function Editable({ value, onSave }) {
+  const [v, setV] = useState(null)
+  if (v === null) return <span className="editable-text" title="Klik dua kali untuk ganti nama" onDoubleClick={e => { e.stopPropagation(); setV(value) }}>{value}</span>
+  const done = () => { v.trim() && v.trim() !== value && onSave(v.trim()); setV(null) }
+  return <input className="inline" autoFocus value={v} onClick={e => e.stopPropagation()} onChange={e => setV(e.target.value)} onBlur={done} onKeyDown={e => { if (e.key === 'Enter') done(); if (e.key === 'Escape') setV(null) }} />
+}
+
+function AddInline({ label, placeholder, onAdd, open, strong }) {
+  const [on, setOn] = useState(!!open), [v, setV] = useState('')
+  if (!on) return <button className={strong ? 'addbtn strong' : 'addbtn'} onClick={() => setOn(true)}>{label}</button>
+  const submit = e => { e.preventDefault(); if (v.trim()) { onAdd(v.trim()); setV('') } if (!open) setOn(false) }
+  return (
+    <form className="addform" onSubmit={submit}>
+      <input autoFocus placeholder={placeholder} value={v} onChange={e => setV(e.target.value)} onKeyDown={e => e.key === 'Escape' && !open && setOn(false)} onBlur={() => !open && !v && setOn(false)} />
+      {open && <button>Buat</button>}
+    </form>
+  )
+}
+
+function Login({ users, onLogin }) {
+  const [f, setF] = useState({ username: '', password: '' }), [err, setErr] = useState('')
+  const submit = e => { e.preventDefault(); const u = users.find(u => u.username === f.username && u.password === f.password); u ? onLogin(u) : setErr('Username atau password salah') }
+  return (
+    <form className="login" onSubmit={submit}>
+      <h1>SKMI Group</h1>
+      <label>Username<input value={f.username} onChange={e => setF({ ...f, username: e.target.value })} autoFocus /></label>
+      <label>Password<input type="password" value={f.password} onChange={e => setF({ ...f, password: e.target.value })} /></label>
+      {err && <p className="err">{err}</p>}
+      <button>Masuk</button>
+      <small className="muted">Demo: admin/admin, hrd/hrd, finance/finance, finance2/finance2, ops/ops</small>
+    </form>
+  )
+}
+
+// mode "canvas" renders the block; mode "inspector" renders the same block's editors in the side panel.
+function Block({ b, editable, onChange, onDelete, subs, go, mode = 'canvas', selected, onSelect, onFill }) {
+  const [err, setErr] = useState('')
+  const editing = mode === 'inspector'
+  const set = patch => onChange({ ...b, ...patch })
+  const lines = (arr, sep) => arr.map(r => r.join(sep)).join('\n')
+  const parse = (s, sep) => s.split('\n').map(l => l.split(sep).map(x => x.trim()))
+  if (b.type === 'empty') return !editable ? null : (
+    <div className="slot drag">
+      <button className="fillbtn" onClick={onFill}><span aria-hidden="true">+</span>Isi kotak</button>
+      <button className="x dark" title="Hapus kotak" onClick={onDelete}>&times;</button>
+    </div>
+  )
+  const framed = !b.frameless
+  const style = b.bg && !editing && !ACCENT.has(b.type) ? { background: b.bg, color: b.fg, borderColor: b.bg } : undefined
+  return (
+    <section onDoubleClick={editable ? onSelect : undefined} className={'card' + (editing ? ' is-editing' : '') + (selected ? ' selected' : '') + (framed ? '' : ' frameless') + (b.small ? ' small' : '') + (b.bg && !ACCENT.has(b.type) ? ' tinted' : '') + (NOTITLE.has(b.type) && b.type !== 'heading' && b.type !== 'image' ? ' bare-' + b.type : '') + (b.shape ? ' shape-' + b.shape : '') + (editable ? ' drag' : '')} style={style}>
+      {editable && <span className="cardacts">
+        <button className="ghost xs" onClick={onSelect}>Edit</button>
+        <button className="ghost xs danger" onClick={onDelete}>Hapus</button>
+      </span>}
+      {(framed || editing) && !NOTITLE.has(b.type) && <div className="cardhead">
+        {editing ? <input className="h" value={b.title || ''} onChange={e => set({ title: e.target.value })} aria-label="Judul blok" /> : <h3>{b.title}</h3>}
+      </div>}
+      {editing && <StylePanel b={b} set={set} />}
+      <div className="cardbody">
+        {b.type === 'shape' && (editing
+          ? <><select value={b.shape} onChange={e => set({ shape: e.target.value })} aria-label="Bentuk"><option value="rect">Kotak</option><option value="round">Kotak tumpul</option><option value="pill">Kapsul</option><option value="circle">Lingkaran</option></select><input value={b.text} onChange={e => set({ text: e.target.value })} placeholder="Teks di dalam bentuk (opsional)" /></>
+          : <div className="shapetext" style={{ textAlign: b.align || 'center' }}>{b.text}</div>)}
+
+        {b.type === 'divider' && (editing
+          ? <><label className="range">Tebal {b.thick}px<input type="range" min="1" max="8" value={b.thick} onChange={e => set({ thick: +e.target.value })} /></label><label className="check"><input type="checkbox" checked={b.dashed} onChange={e => set({ dashed: e.target.checked })} />Putus-putus</label></>
+          : <hr className="divider" style={{ borderTopWidth: b.thick, borderTopStyle: b.dashed ? 'dashed' : 'solid', borderColor: b.accent }} />)}
+
+        {b.type === 'sticker' && (editing
+          ? <small className="muted">Pilih ikon dan warna di atas.</small>
+          : <span className="stickerwrap" style={{ color: b.accent }} role="img" aria-label={ICON_NAMES[b.icon] || 'Ikon'}><Icon name={b.icon || 'check'} className="sticker" /></span>)}
+
+        {b.type === 'badge' && (editing
+          ? <input value={b.text} onChange={e => set({ text: e.target.value })} placeholder="Teks label" />
+          : <span className="badgetext">{b.text}</span>)}
+
+        {b.type === 'progress' && (editing
+          ? <><input value={b.label} onChange={e => set({ label: e.target.value })} placeholder="Nama progres" /><label className="range">Nilai {b.value}%<input type="range" min="0" max="100" value={b.value} onChange={e => set({ value: +e.target.value })} /></label></>
+          : <div className="progress"><div className="progress-top"><span>{b.label}</span><b>{b.value}%</b></div><div className="track" role="progressbar" aria-valuenow={b.value} aria-valuemin={0} aria-valuemax={100} aria-label={b.label}><div style={{ width: b.value + '%', background: b.accent }} /></div></div>)}
+
+        {b.type === 'quote' && (editing
+          ? <><textarea value={b.text} onChange={e => set({ text: e.target.value })} /><input value={b.author} onChange={e => set({ author: e.target.value })} placeholder="Sumber atau nama (opsional)" /></>
+          : <blockquote className="quote" style={{ borderColor: b.accent }}><p>{b.text}</p>{b.author && <cite>{b.author}</cite>}</blockquote>)}
+
+        {b.type === 'heading' && (editing
+          ? <><input value={b.text} onChange={e => set({ text: e.target.value })} placeholder="Teks besar" /><input value={b.caption || ''} onChange={e => set({ caption: e.target.value })} placeholder="Keterangan kecil (opsional)" /></>
+          : <div className={'heading size-' + (b.size || 'l') + (b.vertical ? ' vertical' : '')} style={{ textAlign: b.align || 'center', alignItems: { left: 'start', right: 'end' }[b.align] || 'center' }}>
+              <span>{b.text}</span>{b.caption && <small>{b.caption}</small>}
+            </div>)}
+
+        {b.type === 'image' && (editing
+          ? <><input placeholder="URL gambar" value={b.src?.startsWith('data:') ? '' : b.src} onChange={e => set({ src: e.target.value })} />
+              <label className="upload">Atau unggah dari komputer (maks 1 MB)
+                <input type="file" accept="image/*" onChange={e => { const file = e.target.files[0]; if (!file) return; if (file.size > 1e6) { setErr('Ukuran gambar lebih dari 1 MB.'); return } setErr(''); const r = new FileReader(); r.onload = () => set({ src: r.result }); r.readAsDataURL(file) }} />
+              </label>{err && <small className="err">{err}</small>}</>
+          : b.src ? <img src={b.src} alt={b.title || ''} style={{ objectFit: b.fit || 'cover' }} /> : <p className="muted">Belum ada gambar. Klik Edit.</p>)}
+
+        {b.type === 'text' && (editing ? <textarea value={b.body} onChange={e => set({ body: e.target.value })} placeholder="Tulis catatan" /> : <p className="pre" style={{ textAlign: b.align }}>{b.body || <span className="muted">Kosong. Klik Edit untuk menulis.</span>}</p>)}
+
+        {b.type === 'links' && (editing
+          ? <><small className="muted">Satu per baris: Nama | URL</small><textarea value={lines(b.links, ' | ')} onChange={e => set({ links: parse(e.target.value, '|') })} /></>
+          : <ul className="links">{b.links.filter(l => l[1]).map((l, i) => <li key={i}><a href={l[1]} target="_blank" rel="noreferrer">{l[0]}</a></li>)}</ul>)}
+
+        {b.type === 'table' && (editing
+          ? <><small className="muted">Baris pertama = header, kolom dipisah ;</small><textarea value={lines(b.rows, ' ; ')} onChange={e => set({ rows: parse(e.target.value, ';') })} /></>
+          : <table><thead><tr>{b.rows[0]?.map((h, i) => <th key={i}>{h}</th>)}</tr></thead>
+              <tbody>{b.rows.slice(1).map((r, i) => <tr key={i}>{r.map((c, j) => <td key={j}>{STATUS[c] ? <span className={"chip " + STATUS[c]}>{c}</span> : c}</td>)}</tr>)}</tbody></table>)}
+
+        {b.type === 'timeline' && (editing
+          ? <><small className="muted">Satu per baris: YYYY-MM-DD | kegiatan</small><textarea value={lines(b.items, ' | ')} onChange={e => set({ items: parse(e.target.value, '|') })} /></>
+          : <ol className="timeline">{[...b.items].sort((a, c) => (a[0] || '').localeCompare(c[0] || '')).map((it, i) => <li key={i} className={it[0] < today() ? 'past' : ''}><time>{it[0]}</time>{it[1]}</li>)}</ol>)}
+
+        {b.type === 'shortcuts' && (subs.length
+          ? <div className="shortcuts">{subs.map(p => <button key={p.id} className="shortcut" onClick={() => go(p.id)}><b>{p.title}</b><small>{(p.blocks || []).filter(x => x.type !== 'empty').length} blok</small></button>)}</div>
+          : <p className="muted">Belum ada sub menu. Tambah lewat sidebar.</p>)}
+
+        {b.type === 'data' && (editing ? <MetricSelect b={b} set={set} /> : <DataView metric={b.metric} />)}
+
+        {b.type === 'embed' && (editing
+          ? <input placeholder="URL embed (Google Sheet publish, Form, Looker Studio)" value={b.url} onChange={e => set({ url: e.target.value })} />
+          : b.url ? <iframe src={b.url} title={b.title} /> : <p className="muted">URL belum diisi. Klik Edit.</p>)}
+      </div>
+      {b.icon && !editing && b.type !== 'sticker' && <Icon name={b.icon} className="bigicon" />}
+    </section>
+  )
+}
+
+function StylePanel({ b, set }) {
+  return (
+    <div className="stylepanel">
+      <div className="swatches" role="group" aria-label="Warna">
+        {SWATCHES.map(s => { const accent = ACCENT.has(b.type), on = accent ? b.accent === s.bg : (b.bg || '#ffffff') === s.bg
+          return <button key={s.name} title={s.name} aria-label={'Warna ' + s.name} className={'sw' + (on ? ' on' : '')} style={{ background: s.bg }} onClick={() => set(accent ? { accent: s.bg } : { bg: s.bg === '#ffffff' ? undefined : s.bg, fg: s.bg === '#ffffff' ? undefined : s.fg })} /> })}
+      </div>
+      <div className="stylerow">
+        {!['divider', 'progress', 'badge', 'quote', 'image'].includes(b.type) && <select value={b.icon || ''} onChange={e => set({ icon: e.target.value || undefined })} aria-label="Ikon">
+          <option value="">Tanpa ikon</option>
+          {Object.entries(ICON_NAMES).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+        </select>}
+        <span className="seg" role="group" aria-label="Rata teks">
+          {[['left', 'Kiri'], ['center', 'Tengah'], ['right', 'Kanan']].map(([v, l]) => <button key={v} className={(b.align || (b.type === 'heading' ? 'center' : 'left')) === v ? 'on' : ''} onClick={() => set({ align: v })}>{l}</button>)}
+        </span>
+        {b.type === 'heading' && <>
+          <select value={b.size || 'l'} onChange={e => set({ size: e.target.value })} aria-label="Ukuran teks">
+            <option value="s">Kecil</option><option value="m">Sedang</option><option value="l">Besar</option><option value="xl">Sangat besar</option>
+          </select>
+          <label className="check"><input type="checkbox" checked={!!b.vertical} onChange={e => set({ vertical: e.target.checked })} />Vertikal</label>
+        </>}
+        {b.type === 'image' && <select value={b.fit || 'cover'} onChange={e => set({ fit: e.target.value })} aria-label="Posisi gambar"><option value="cover">Penuhi kotak</option><option value="contain">Tampil utuh</option></select>}
+        {!NOTITLE.has(b.type) && <label className="check"><input type="checkbox" checked={!!b.frameless} onChange={e => set({ frameless: e.target.checked })} />Sembunyikan judul</label>}
+      </div>
+    </div>
+  )
+}
+
+// Element picker (Canva "Elements") and row layout picker (Google Sites "Layouts") in one centred panel.
+function Picker({ kind, onClose, onRow, onBlock }) {
+  useEffect(() => { const k = e => e.key === 'Escape' && onClose(); addEventListener('keydown', k); return () => removeEventListener('keydown', k) }, [onClose])
+  const group = g => Object.entries(TYPES).filter(([, t]) => (t.group || 'konten') === g)
+  return (
+    <div className="backdrop" onClick={onClose}>
+      <div className="picker" role="dialog" aria-modal="true" aria-labelledby="pk-t" onClick={e => e.stopPropagation()}>
+        <div className="picker-head"><h2 id="pk-t">{kind === 'row' ? 'Pilih layout baris' : 'Pilih elemen'}</h2><button className="ghost xs" onClick={onClose}>Tutup</button></div>
+        {kind === 'row' ? <div className="layouts">
+          {LAYOUTS.map(l => <button key={l.label} className="layout" onClick={() => onRow(l.cols)}>
+            <span className="thumb">{l.cols.map((w, i) => <i key={i} style={{ flex: w }} />)}</span>{l.label}
+          </button>)}
+        </div> : [['konten', 'Konten'], ['grafis', 'Grafis']].map(([g, label]) => <section key={g}>
+          <h3>{label}</h3>
+          <div className="tiles">{group(g).map(([k, t]) => <button key={k} className="tile" autoFocus={k === 'text'} onClick={() => onBlock(k)}><Icon name={t.ico} />{t.label}</button>)}</div>
+        </section>)}
+      </div>
+    </div>
+  )
+}
+function MetricSelect({ b, set }) {
+  const user = useContext(UserCtx)
+  const sources = Object.keys(SOURCES).filter(s => canSee(user, s))
+  if (!sources.length) return <p className="muted">Akun ini belum punya akses ke data aplikasi.</p>
+  return (
+    <select value={b.metric} aria-label="Pilih data" onChange={e => { const m = METRICS[e.target.value]; set({ metric: e.target.value, title: m ? m.label : b.title }) }}>
+      <option value="">Pilih data</option>
+      {sources.map(s => <optgroup key={s} label={SOURCES[s]}>
+        {Object.entries(METRICS).filter(([, m]) => m.source === s).map(([k, m]) => <option key={k} value={k}>{m.label}</option>)}
+      </optgroup>)}
+    </select>
+  )
+}
+
+function DataView({ metric }) {
+  const user = useContext(UserCtx)
+  const m = METRICS[metric]
+  if (!m) return <p className="muted">Belum memilih data. Klik Edit.</p>
+  if (!canSee(user, m.source)) return <p className="muted">Anda tidak punya akses ke data {SOURCES[m.source]}.</p>
+  const d = loadSummary(m.source)
+  if (!d) return <p className="muted">Data {SOURCES[m.source]} belum tersedia.</p>
+  const v = m.get(d)
+  const foot = <small className="datafoot">{SOURCES[m.source]}, diperbarui {new Date(d.updated_at).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })}</small>
+  if (m.kind === 'list') return <div className="dataview"><table><thead><tr>{m.cols.map(c => <th key={c}>{c}</th>)}</tr></thead><tbody>{v.map((r, i) => <tr key={i}>{r.map((c, j) => <td key={j}>{c}</td>)}</tr>)}</tbody></table>{foot}</div>
+  if (m.kind === 'bars') { const max = Math.max(...v.map(r => r[1])); return <div className="dataview"><div className="bars">{v.map(([l, n]) => <div key={l} className="bar" title={`${l}: ${n >= 1e6 ? rupiah(n) : n}`}><i style={{ height: (n / max * 100) + '%' }} /><span>{l}</span></div>)}</div>{foot}</div> }
+  const big = m.kind === 'currency' ? rupiah(v) : m.kind === 'percent' ? v.toLocaleString('id-ID') + '%' : m.kind === 'ratio' ? <>{v[0]}<small> / {v[1]}</small></> : v
+  return (
+    <div className="dataview">
+      <div className="bignum">{big}</div>
+      {m.kind === 'percent' && <div className="track"><div style={{ width: Math.min(100, v) + '%', background: 'var(--primary)' }} /></div>}
+      {m.kind === 'ratio' && <div className="track"><div style={{ width: (v[0] / v[1] * 100) + '%', background: 'var(--primary)' }} /></div>}
+      {m.sub && <small className="muted">{m.sub(d)}</small>}
+      {foot}
+    </div>
+  )
+}

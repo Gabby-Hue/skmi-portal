@@ -1,0 +1,19 @@
+﻿# Pasang endpoint ringkasan portal di VPS E-Presensi
+
+Isi paket: src/index.js (backend E-Presensi + route GET /api/portal/summary). File lain tidak berubah.
+
+1. Backup dulu file lama di VPS:
+   cp src/index.js src/index.js.bak
+2. Timpa src/index.js dengan file di paket ini.
+3. Buat token:
+   openssl rand -hex 32
+   Tambahkan ke .env backend:  PORTAL_TOKEN=<hasil di atas>
+   (minimal 32 karakter; tanpa PORTAL_TOKEN endpoint selalu menolak 401)
+4. Restart:
+   pm2 restart all     (atau nama proses epresensi, cek: pm2 list)
+5. Tes:
+   curl -H "X-Portal-Token: <token>" https://<domain-api>/api/portal/summary
+   Tanpa header harus 401.
+
+Kalau error: kembalikan backup (cp src/index.js.bak src/index.js) lalu pm2 restart.
+Simpan token, nanti dipakai backend portal SKMI Group. Jangan dikirim lewat chat publik.

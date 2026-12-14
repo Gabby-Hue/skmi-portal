@@ -1,0 +1,45 @@
+# SKMI Group Portal
+
+Portal internal SKMI Group: satu tempat untuk navigasi dokumen perusahaan (pengganti menelusuri Google Drive) dan memantau data dari aplikasi perusahaan.
+
+- Menu dan sub menu bebas diatur, tiap halaman berupa kanvas grid (seperti Canva / Google Sites).
+- Login per akun. Layout, menu, dan sub menu milik masing-masing akun; akun lain tidak bisa melihat, walau satu divisi. Admin bisa melihat portal akun lain (baca saja).
+- Blok "Data aplikasi" menampilkan angka dari ekosistem perusahaan sesuai hak akses divisi.
+
+## Scope saat ini
+
+Target fase ini: **dashboard portal menampilkan data dari 3 ekosistem**.
+
+| Ekosistem | Stack | Hosting | Endpoint ringkasan | Status |
+|---|---|---|---|---|
+| E-Presensi | Express + MySQL | VPS (PM2 + Nginx) | `GET /api/portal/summary` | Selesai di kode, siap dipasang (`deploy/`) |
+| Sistem Marketing | Laravel + MySQL | cPanel (marketing.cakralab.my.id) | `GET /api/portal/summary` | Kontrak ada, endpoint belum dibuat |
+| Quotation | belum diketahui (bagian dari marketing) | cPanel | belum | Lokasi source code belum ditemukan |
+| Backend portal | Laravel (rencana) | cPanel | memanggil 3 endpoint di atas | Belum dibuat |
+
+Selesai berarti: login sebagai HRD melihat data presensi asli, Finance melihat data marketing dan quotation asli, admin melihat semuanya, tanpa data contoh.
+
+Di luar scope fase ini: menulis data balik ke aplikasi lain, notifikasi, single sign-on.
+
+## Struktur
+
+```
+frontend/   React 19 + Vite, prototype portal (data di localStorage)
+docs/       kontrak-endpoint.md: format JSON tiap endpoint ringkasan
+deploy/     paket siap upload (endpoint presensi untuk VPS)
+```
+
+## Menjalankan
+
+```
+cd frontend
+npm install
+npm run dev -- --port 5181
+```
+
+Akun demo: `admin/admin`, `hrd/hrd`, `finance/finance`, `finance2/finance2`, `finance3/finance3`, `ops/ops`.
+
+## Dokumen terkait
+
+- `docs/kontrak-endpoint.md`: kontrak JSON dan aturan keamanan endpoint.
+- `AGENTS.md`: konteks lengkap untuk AI agent / developer baru.
