@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState } from 'react'
+import { Component, createContext, useContext, useEffect, useState } from 'react'
 import GridLayout, { useContainerWidth, verticalCompactor } from 'react-grid-layout'
 import 'react-grid-layout/css/styles.css'
 import { SEED } from './seed'
@@ -168,7 +168,7 @@ export default function App() {
       </main>
       {isEditing && selBlock && <div className="inspector" role="complementary" aria-label="Pengaturan blok">
         <div className="inspector-head"><b>Atur blok</b><button className="ghost xs" onClick={() => setSel(null)}>Tutup</button></div>
-        <Block key={selBlock.id} b={selBlock} mode="inspector" subs={menu.pages} go={setPageId} onChange={changeBlock} />
+        <Guard key={selBlock.id} name={selBlock.title}><Block b={selBlock} mode="inspector" subs={menu.pages} go={setPageId} onChange={changeBlock} /></Guard>
       </div>}
       {picker && <Picker kind={picker === 'row' ? 'row' : 'block'} onClose={() => setPicker(null)}
         onRow={cols => { addRow(cols); setPicker(null) }}
@@ -214,7 +214,7 @@ function Canvas({ blocks: all, editable, onLayout, onChange, onDelete, ask, subs
         dragConfig={{ enabled: editable, handle: '.drag', cancel: 'button,input,textarea,select,label,a,.stylepanel' }}
         resizeConfig={{ enabled: editable, handles: ['se', 'e', 's', 'w', 'n', 'sw', 'ne', 'nw'] }}
         onLayoutChange={l => editable && !same(l) && onLayout(l)}>
-        {blocks.map(b => <div key={b.id} data-bid={b.id}>{render(b)}</div>)}
+        {blocks.map(b => <div key={b.id} data-bid={b.id}><Guard name={b.title}>{render(b)}</Guard></div>)}
       </GridLayout>}
     </div>
   )
@@ -456,4 +456,14 @@ function DataLoad({ m, periode }) {
       {foot}
     </div>
   )
+}
+// One broken block (e.g. old saved data that no longer fits) must not blank the whole page.
+class Guard extends Component {
+  state = { err: null }
+  static getDerivedStateFromError(err) { return { err } }
+  componentDidCatch(err) { console.error('Blok gagal ditampilkan:', this.props.name, err) }
+  render() {
+    if (!this.state.err) return this.props.children
+    return <div className="card"><div className="cardbody"><p className="muted">Blok "{this.props.name || 'tanpa judul'}" gagal ditampilkan. Klik Edit layout untuk menghapus atau mengganti datanya.</p></div></div>
+  }
 }
