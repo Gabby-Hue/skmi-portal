@@ -6,10 +6,11 @@
 export const SOURCE_ACCESS = {
   presensi: ['HRD GA'],
   marketing: ['Finance'],
+  quotation: ['Finance'],
 }
 export const canSee = (user, source) => user.admin || SOURCE_ACCESS[source]?.includes(user.division)
 
-export const SOURCES = { presensi: 'E-Presensi', marketing: 'Sistem Marketing' }
+export const SOURCES = { presensi: 'E-Presensi', marketing: 'Sistem Marketing', quotation: 'Quotation' }
 
 // Metrics picked from the existing admin dashboards:
 // presensi: AdminDashboard "Hari ini" (dayStatus: hadir / izin-sakit / belum absen), tab Persetujuan, Kehadiran per PT, Grafik.
@@ -33,12 +34,31 @@ export const METRICS = {
   'marketing.laba': { source: 'marketing', label: 'Laba bersih bulan ini', kind: 'currency', get: d => d.laba_bersih },
   'marketing.top': { source: 'marketing', label: 'Performa marketing', kind: 'list', cols: ['Nama', 'Omset', 'Capaian'], get: d => d.top_marketing.map(r => [r.nama, rupiah(r.omset), r.capaian_pct + '%']) },
   'marketing.tren': { source: 'marketing', label: 'Omset per bulan', kind: 'bars', get: d => d.tren_bulanan.map(r => [r.bulan, r.omset]) },
+
+  // quotation: Api\DashboardController@index (admin). Money is rupiah only.
+  'quotation.bulan_ini': { source: 'quotation', label: 'Quotation bulan ini', kind: 'number', get: d => d.quotation_bulan_ini, sub: d => 'Nilai ' + rupiah(d.nilai_quotation_bulan_ini) },
+  'quotation.sukses': { source: 'quotation', label: 'Quotation sukses', kind: 'percent', get: d => d.quotation_sukses_pct, sub: d => d.quotation_sukses + ' sudah jadi invoice' },
+  'quotation.piutang': { source: 'quotation', label: 'Piutang belum lunas', kind: 'currency', get: d => d.piutang, sub: d => d.piutang_count + ' invoice' },
+  'quotation.lewat_tempo': { source: 'quotation', label: 'Lewat jatuh tempo', kind: 'currency', get: d => d.lewat_tempo, sub: d => d.lewat_tempo_count + ' invoice' },
+  'quotation.lunas': { source: 'quotation', label: 'Lunas bulan ini', kind: 'currency', get: d => d.lunas_bulan_ini },
+  'quotation.draft': { source: 'quotation', label: 'Draft belum dicetak', kind: 'number', get: d => d.draft_quotation + d.draft_invoice, sub: d => `${d.draft_quotation} quotation, ${d.draft_invoice} invoice` },
+  'quotation.pengajuan': { source: 'quotation', label: 'Pengajuan invoice menunggu', kind: 'number', get: d => d.pengajuan_invoice },
+  'quotation.umur': { source: 'quotation', label: 'Umur piutang', kind: 'list', cols: ['Jatuh tempo', 'Nilai'], get: d => [['Belum jatuh tempo', d.umur_piutang.belum_jatuh_tempo], ['Lewat 1-30 hari', d.umur_piutang.lewat_1_30], ['Lewat 31-60 hari', d.umur_piutang.lewat_31_60], ['Lewat 60 hari', d.umur_piutang.lewat_60]].map(([l, n]) => [l, rupiah(n)]) },
+  'quotation.tren': { source: 'quotation', label: 'Tagihan terbit per bulan', kind: 'bars', get: d => d.tren_bulanan.map(r => [r.bulan, r.tagihan]) },
 }
 
 export const rupiah = n => 'Rp ' + (n >= 1e9 ? (n / 1e9).toFixed(2).replace('.', ',') + ' M' : n >= 1e6 ? Math.round(n / 1e6) + ' jt' : Math.round(n).toLocaleString('id-ID'))
 
 // Fictional sample data in the exact contract shape.
 const MOCK = {
+  quotation: {
+    updated_at: '2026-12-14T08:40:00+07:00',
+    quotation_bulan_ini: 18, nilai_quotation_bulan_ini: 945_000_000, quotation_sukses: 41, quotation_sukses_pct: 62.1,
+    draft_quotation: 4, draft_invoice: 2, piutang: 380_000_000, piutang_count: 9, lewat_tempo: 95_000_000, lewat_tempo_count: 3,
+    lunas_bulan_ini: 260_000_000, pengajuan_invoice: 2,
+    umur_piutang: { belum_jatuh_tempo: 285_000_000, lewat_1_30: 60_000_000, lewat_31_60: 35_000_000, lewat_60: 0 },
+    tren_bulanan: ['Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'].map((bulan, i) => ({ bulan, quotation: 0, tagihan: [310, 420, 280, 515, 470, 390][i] * 1e6, lunas: 0 })),
+  },
   presensi: {
     updated_at: '2026-12-14T08:45:00+07:00',
     total_karyawan: 86, hadir: 71, terlambat: 6, izin_sakit: 5, belum_absen: 10, menunggu_persetujuan: 3,

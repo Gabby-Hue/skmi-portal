@@ -46,6 +46,17 @@ const hrd = () => [
 
 const finance = (who) => [
   menu('Finance', [
+    page('Dashboard Quotation', [
+      b('data', 0, 0, 3, 3, { title: 'Quotation bulan ini', metric: 'quotation.bulan_ini' }),
+      b('data', 3, 0, 3, 3, { title: 'Quotation sukses', metric: 'quotation.sukses' }),
+      b('data', 6, 0, 3, 3, { title: 'Piutang belum lunas', metric: 'quotation.piutang' }),
+      b('data', 9, 0, 3, 3, { title: 'Lewat jatuh tempo', metric: 'quotation.lewat_tempo' }),
+      b('data', 0, 3, 7, 5, { title: 'Tagihan terbit per bulan', metric: 'quotation.tren' }),
+      b('data', 7, 3, 5, 5, { title: 'Umur piutang', metric: 'quotation.umur' }),
+      b('data', 0, 8, 4, 3, { title: 'Lunas bulan ini', metric: 'quotation.lunas' }),
+      b('data', 4, 8, 4, 3, { title: 'Draft belum dicetak', metric: 'quotation.draft' }),
+      b('data', 8, 8, 4, 3, { title: 'Pengajuan invoice menunggu', metric: 'quotation.pengajuan' }),
+    ]),
     page('Dashboard Marketing', [
       b('data', 0, 0, 3, 3, { title: 'Omset bulan ini', metric: 'marketing.omset' }),
       b('data', 3, 0, 3, 3, { title: 'Capaian target', metric: 'marketing.capaian' }),

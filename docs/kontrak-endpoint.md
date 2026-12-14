@@ -54,9 +54,22 @@ Definisi sama dengan dashboard: omset = transaksi deal/finish/close, realisasi =
 }
 ```
 
-## Quotation
+## Quotation (Laravel)
 
-Belum ditemukan di laptop. Kontraknya menyusul setelah lokasi aplikasinya diketahui.
+Lokasi: `routes/portal.php`. Rumus sama dengan `Api\\DashboardController@index` (admin). Uang: rupiah saja. Tidak ada nama klien. Angka di bawah contoh.
+
+```json
+{
+  "updated_at": "2026-12-14T08:40:00+07:00",
+  "quotation_bulan_ini": 18, "nilai_quotation_bulan_ini": 945000000,
+  "quotation_sukses": 41, "quotation_sukses_pct": 62.1,
+  "draft_quotation": 4, "draft_invoice": 2,
+  "piutang": 380000000, "piutang_count": 9, "lewat_tempo": 95000000, "lewat_tempo_count": 3,
+  "lunas_bulan_ini": 260000000, "pengajuan_invoice": 2,
+  "umur_piutang": { "belum_jatuh_tempo": 285000000, "lewat_1_30": 60000000, "lewat_31_60": 35000000, "lewat_60": 0 },
+  "tren_bulanan": [{ "bulan": "Des", "quotation": 0, "tagihan": 390000000, "lunas": 0 }]
+}
+```
 
 ## Akses di portal
 
@@ -64,6 +77,7 @@ Belum ditemukan di laptop. Kontraknya menyusul setelah lokasi aplikasinya diketa
 |---|---|
 | E-Presensi | HRD GA, Admin |
 | Sistem Marketing | Finance, Admin |
+| Quotation | Finance, Admin |
 
 Diatur di `SOURCE_ACCESS` pada `frontend/src/connectors.js`.
 

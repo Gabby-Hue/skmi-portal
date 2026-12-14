@@ -7,7 +7,7 @@ import { defineConfig, loadEnv } from 'vite'
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '')
   const proxy = {}
-  for (const app of ['marketing', 'presensi']) {
+  for (const app of ['marketing', 'presensi', 'quotation']) {
     const url = env[`${app.toUpperCase()}_URL`], token = env[`${app.toUpperCase()}_TOKEN`]
     if (!url || !token) continue
     proxy[`/sources/${app}`] = {

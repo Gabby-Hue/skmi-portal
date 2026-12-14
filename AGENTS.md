@@ -15,13 +15,13 @@ Show real data from all 3 ecosystems on the portal dashboard:
 | Ecosystem | Source repo (local, not in this repo) | Hosting | State |
 |---|---|---|---|
 | E-Presensi | `D:\Magang\absen\epresensi\server` (Express + MySQL) | VPS, PM2 | `GET /api/portal/summary` written and tested locally; deploy pack in `deploy/` |
-| Sistem Marketing | `D:\Magang\sistem-marketing\backend` (Laravel) | cPanel | `routes/portal.php` written, tested locally (401/200, local DB empty so numbers unverified); deploy pack in `deploy/` |
-| Quotation | unknown, lives inside the marketing ecosystem | cPanel | find source, define contract, endpoint TODO |
+| Sistem Marketing | Laravel; local copy `D:\Magang\sistem-marketing\backend` (server copy is not a git repo) | cPanel, API `https://api-marketing.cakralab.my.id` | LIVE since 2026-12-14 (`routes/portal.php`) |
+| Quotation | Laravel, repo `sistem-quotation` (deployed by git pull + config/route cache) | cPanel, API `https://api-sistemquotation.cakralab.my.id` | Installed on server 2026-12-14 (`routes/portal.php`), but that API subdomain has no public DNS record, so it is unreachable from outside. Commit `routes/portal.php` + the require line to the quotation repo, else a git-pull deploy may conflict |
 | Portal backend | not created; planned `backend/` (Laravel) | cPanel | TODO |
 
 Next tasks in order:
 1. Deploy both packs in `deploy/` and verify the numbers against each app's own admin dashboard with real data.
-2. Quotation: ask the user where it is. Then add metrics (e.g. quotations this month, value, waiting, won/lost) to the contract and an endpoint.
+2. Quotation: get DNS for the quotation API subdomain fixed, then set QUOTATION_URL/TOKEN in `frontend/.env.local`.
 3. Portal backend (Laravel, `backend/`): real login (hashed passwords), per-account layouts in MySQL instead of localStorage, proxy that calls each endpoint with its token, cache 5 minutes, filter by division.
 4. Frontend: replace `loadSummary()` in `frontend/src/connectors.js` with a fetch to the portal backend; show loading and error states.
 
@@ -57,3 +57,7 @@ Next tasks in order:
 ## Docs
 
 Project notes are also kept in the user's Obsidian vault, folder `08 Portal Internal`.
+
+## Server access
+
+Server access details (host, user, key) are kept outside this repo; ask the user. Production: back up, show the plan, and get the user's OK before changing anything.

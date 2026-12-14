@@ -13,8 +13,8 @@ Target fase ini: **dashboard portal menampilkan data dari 3 ekosistem**.
 | Ekosistem | Stack | Hosting | Endpoint ringkasan | Status |
 |---|---|---|---|---|
 | E-Presensi | Express + MySQL | VPS (PM2 + Nginx) | `GET /api/portal/summary` | Selesai di kode, siap dipasang (`deploy/`) |
-| Sistem Marketing | Laravel + MySQL | cPanel (marketing.cakralab.my.id) | `GET /api/portal/summary` | Selesai di kode, siap dipasang (`deploy/`) |
-| Quotation | belum diketahui (bagian dari marketing) | cPanel | belum | Lokasi source code belum ditemukan |
+| Sistem Marketing | Laravel + MySQL | cPanel (marketing.cakralab.my.id) | `GET /api/portal/summary` | Live di server |
+| Quotation | Laravel + MySQL | cPanel | `GET /api/portal/summary` | Terpasang di server; subdomain API belum punya DNS publik |
 | Backend portal | Laravel (rencana) | cPanel | memanggil 3 endpoint di atas | Belum dibuat |
 
 Selesai berarti: login sebagai HRD melihat data presensi asli, Finance melihat data marketing dan quotation asli, admin melihat semuanya, tanpa data contoh.
