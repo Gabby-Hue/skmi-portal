@@ -1,6 +1,6 @@
 // Data aplikasi: metric catalog + sample payloads.
 // The payload shapes are the contract for GET /api/portal/summary on each app (see ../docs/kontrak-endpoint.md).
-// shortcut: MOCK data until the portal backend exists; swap loadSummary() for a fetch to the portal backend.
+// MOCK below is shown only when a source is not configured in .env.local (see .env.example).
 
 // Who may see which source. Division names match the portal accounts.
 export const SOURCE_ACCESS = {
@@ -55,4 +55,31 @@ const MOCK = {
   },
 }
 
-export const loadSummary = source => MOCK[source]
+// Real data via /sources/<app> (vite proxy). The last good payload is kept so one broken source still shows numbers.
+// Not configured (proxy missing -> 404 from vite) falls back to the sample data, labelled as such.
+const cache = {}
+export async function loadSummary(source) {
+  const key = 'summary-' + source
+  try {
+    const r = await fetch('/sources/' + source)
+    const ok = r.ok && (r.headers.get('content-type') || '').includes('json')
+    // No proxy for this source: vite answers with index.html (200) or 404.
+    if (!ok && (r.status === 404 || r.ok)) return { data: MOCK[source], state: 'contoh' }
+    if (!ok) throw new Error('HTTP ' + r.status)
+    const data = await r.json()
+    if (!data.updated_at) throw new Error('bentuk data tidak sesuai')
+    localStorage.setItem(key, JSON.stringify(data))
+    return { data, state: 'live' }
+  } catch (e) {
+    const last = JSON.parse(localStorage.getItem(key) || 'null')
+    return last ? { data: last, state: 'lama' } : { data: null, state: 'gagal', error: e.message }
+  }
+}
+// One request per source per 5 minutes, shared by every block on the page.
+export function getSummary(source) {
+  const hit = cache[source]
+  if (hit && Date.now() - hit.at < 5 * 60e3) return hit.p
+  const p = loadSummary(source)
+  cache[source] = { at: Date.now(), p }
+  return p
+}

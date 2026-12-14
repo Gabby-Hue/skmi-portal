@@ -2,7 +2,7 @@ import { createContext, useContext, useEffect, useState } from 'react'
 import GridLayout, { useContainerWidth, verticalCompactor } from 'react-grid-layout'
 import 'react-grid-layout/css/styles.css'
 import { SEED } from './seed'
-import { METRICS, SOURCES, canSee, loadSummary, rupiah } from './connectors'
+import { METRICS, SOURCES, canSee, getSummary, rupiah } from './connectors'
 
 // The signed-in user, so blocks can hide data sources the role may not see.
 const UserCtx = createContext(null)
@@ -414,18 +414,28 @@ function DataView({ metric }) {
   const m = METRICS[metric]
   if (!m) return <p className="muted">Belum memilih data. Klik Edit.</p>
   if (!canSee(user, m.source)) return <p className="muted">Anda tidak punya akses ke data {SOURCES[m.source]}.</p>
-  const d = loadSummary(m.source)
-  if (!d) return <p className="muted">Data {SOURCES[m.source]} belum tersedia.</p>
+  return <DataLoad m={m} />
+}
+
+function DataLoad({ m }) {
+  const [res, setRes] = useState(null)
+  useEffect(() => { let on = true; getSummary(m.source).then(r => on && setRes(r)); return () => { on = false } }, [m.source])
+  if (!res) return <div className="dataview"><div className="skeleton" /></div>
+  const d = res.data
+  if (!d) return <p className="muted">Data {SOURCES[m.source]} gagal dimuat ({res.error}). Coba muat ulang halaman.</p>
   const v = m.get(d)
-  const foot = <small className="datafoot">{SOURCES[m.source]}, diperbarui {new Date(d.updated_at).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })}</small>
-  if (m.kind === 'list') return <div className="dataview"><table><thead><tr>{m.cols.map(c => <th key={c}>{c}</th>)}</tr></thead><tbody>{v.map((r, i) => <tr key={i}>{r.map((c, j) => <td key={j}>{c}</td>)}</tr>)}</tbody></table>{foot}</div>
-  if (m.kind === 'bars') { const max = Math.max(...v.map(r => r[1])); return <div className="dataview"><div className="bars">{v.map(([l, n]) => <div key={l} className="bar" title={`${l}: ${n >= 1e6 ? rupiah(n) : n}`}><i style={{ height: (n / max * 100) + '%' }} /><span>{l}</span></div>)}</div>{foot}</div> }
+  const when = new Date(d.updated_at).toLocaleString('id-ID', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
+  const foot = <small className={'datafoot ' + res.state}>
+    {SOURCES[m.source]}{res.state === 'contoh' ? ', data contoh (belum tersambung)' : res.state === 'lama' ? `, data lama ${when}, sumber sedang tidak bisa diakses` : `, diperbarui ${when}`}
+  </small>
+  if (m.kind === 'list') return <div className="dataview">{v.length ? <table><thead><tr>{m.cols.map(c => <th key={c}>{c}</th>)}</tr></thead><tbody>{v.map((r, i) => <tr key={i}>{r.map((c, j) => <td key={j}>{c}</td>)}</tr>)}</tbody></table> : <p className="muted">Belum ada data periode ini.</p>}{foot}</div>
+  if (m.kind === 'bars') { const max = Math.max(1, ...v.map(r => r[1])); return <div className="dataview"><div className="bars">{v.map(([l, n]) => <div key={l} className="bar" title={`${l}: ${n >= 1e6 ? rupiah(n) : n}`}><i style={{ height: (n / max * 100) + '%' }} /><span>{l}</span></div>)}</div>{foot}</div> }
   const big = m.kind === 'currency' ? rupiah(v) : m.kind === 'percent' ? v.toLocaleString('id-ID') + '%' : m.kind === 'ratio' ? <>{v[0]}<small> / {v[1]}</small></> : v
   return (
     <div className="dataview">
       <div className="bignum">{big}</div>
       {m.kind === 'percent' && <div className="track"><div style={{ width: Math.min(100, v) + '%', background: 'var(--primary)' }} /></div>}
-      {m.kind === 'ratio' && <div className="track"><div style={{ width: (v[0] / v[1] * 100) + '%', background: 'var(--primary)' }} /></div>}
+      {m.kind === 'ratio' && <div className="track"><div style={{ width: (v[1] ? v[0] / v[1] * 100 : 0) + '%', background: 'var(--primary)' }} /></div>}
       {m.sub && <small className="muted">{m.sub(d)}</small>}
       {foot}
     </div>
