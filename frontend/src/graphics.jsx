@@ -42,6 +42,8 @@ const P = {
   t_tag: <><path d="M3 12V4h8l10 10-8 8z" /><circle cx="7.5" cy="7.5" r="1.5" /></>,
   t_bar: <><rect x="3" y="10" width="18" height="4" rx="2" /><path d="M3 12h11" strokeWidth="4" /></>,
   t_quote: <path d="M7 7H4v6h3l-1 4M17 7h-3v6h3l-1 4" />,
+  ico_pick: <><rect x="3" y="3" width="18" height="18" rx="4" /><circle cx="12" cy="12" r="3.5" /></>,
+  ico_none: <><circle cx="12" cy="12" r="8" /><path d="M7 17 17 7" /></>,
 }
 export const ICON_NAMES = { users: 'Orang', gear: 'Aktivitas', gift: 'Nilai', heart: 'Relasi', truck: 'Pengiriman', pie: 'Sumber daya', money: 'Uang', doc: 'Dokumen', calendar: 'Kalender', building: 'Gedung', chart: 'Grafik', check: 'Selesai', star: 'Bintang', flag: 'Target' }
 

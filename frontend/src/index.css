@@ -73,8 +73,13 @@ main { padding: 28px 36px; width: 100%; max-width: 1180px; margin: 0 auto; }
 .x { background: none; color: rgba(255,255,255,.45); padding: 0 6px; font-size: 1rem; line-height: 1; opacity: 0; }
 .menu-title:hover .x, .item:hover .x { opacity: 1; }
 .x:hover { background: none; color: #fff; }
-.item { cursor: pointer; padding: 0 0 0 10px; min-height: 36px; }
+.item { cursor: pointer; padding: 0 0 0 10px; min-height: 36px; gap: 8px; }
 .item > span { flex: 1; padding: 8px 0; }
+.navico { width: 16px; height: 16px; flex: none; opacity: .9; }
+.navico-sm { width: 14px; height: 14px; display: block; }
+.navico-btn { background: none; color: inherit; padding: 3px; margin: -3px; border-radius: var(--r-chip); display: grid; place-items: center; flex: none; transition: background .15s, transform .15s; }
+.navico-btn:hover { background: rgba(255,255,255,.16); transform: scale(1.08); }
+.x.ico-add { display: grid; place-items: center; padding: 3px 4px; }
 .editable-text { cursor: inherit; }
 input.inline { background: rgba(255,255,255,.12); border-color: rgba(255,255,255,.4); color: #fff; padding: 4px 8px; }
 .addbtn { background: none; color: rgba(255,255,255,.55); font-weight: 600; font-size: .85rem; text-align: left; padding: 6px 10px; }
@@ -138,6 +143,10 @@ button.danger-fill { background: var(--danger); } button.danger-fill:hover { bac
 .shortcut { background: #f8fafc; color: var(--ink); border: 1px solid var(--line); border-radius: var(--r-control); padding: 14px 16px; text-align: left; display: grid; gap: 2px; transition: border-color .15s, background .15s; }
 .shortcut:hover { background: #eff6ff; border-color: var(--primary); color: var(--primary); }
 .shortcut small { color: var(--muted); font-weight: 400; }
+.pagetitle { display: flex; align-items: center; gap: 10px; }
+.pageico { width: 24px; height: 24px; color: var(--primary); flex: none; }
+.shortcut-top { display: flex; align-items: center; gap: 6px; }
+.shortcut-ico { width: 15px; height: 15px; color: var(--primary); flex: none; }
 
 /* Canva-style canvas */
 .card { position: relative; }
@@ -203,6 +212,19 @@ button.danger-fill { background: var(--danger); } button.danger-fill:hover { bac
 .tile, .layout { background: #f8fafc; color: var(--ink); border: 1px solid var(--line); border-radius: var(--r-control); padding: 14px 10px; display: grid; justify-items: center; gap: 8px; font-weight: 600; font-size: .85rem; }
 .tile svg { width: 26px; height: 26px; color: var(--primary); }
 .tile:hover, .layout:hover { background: #eff6ff; border-color: var(--primary); color: var(--primary); }
+.iconpicker { display: grid; gap: 6px; }
+.iconpicker-head { display: flex; justify-content: space-between; align-items: center; font-size: .8rem; color: var(--muted); }
+.iconpicker-cur { display: inline-flex; align-items: center; font-weight: 600; color: var(--ink); }
+.iconpicker-cur .btnico { color: var(--primary); }
+.icon-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.icon-grid.wide { grid-template-columns: repeat(5, 1fr); gap: 8px; }
+.icon-tile { background: #fff; color: var(--text); border: 1px solid var(--line); border-radius: var(--r-control); padding: 8px 4px; display: grid; justify-items: center; gap: 4px; font-size: .7rem; font-weight: 600; line-height: 1.1; transition: border-color .15s, background .15s, color .15s, transform .12s; }
+.icon-tile svg { width: 20px; height: 20px; color: var(--primary); transition: transform .12s; }
+.icon-tile span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+.icon-tile:hover { background: #eff6ff; border-color: var(--primary); color: var(--primary); transform: translateY(-1px); }
+.icon-tile:hover svg { transform: scale(1.08); }
+.icon-tile.on { background: #eff6ff; border-color: var(--primary); color: var(--primary); box-shadow: inset 0 0 0 1px var(--primary); }
+.picker.iconmodal { width: min(520px, 94vw); }
 .layouts { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
 .thumb { display: flex; gap: 4px; width: 100%; height: 40px; }
 .thumb i { background: #cbd5e1; border-radius: 4px; }
@@ -266,6 +288,8 @@ button.danger-fill { background: var(--danger); } button.danger-fill:hover { bac
   @keyframes sheetup { from { transform: translateY(30px); opacity: 0; } }
   .layouts { grid-template-columns: repeat(2, 1fr); }
   .tiles { grid-template-columns: repeat(3, 1fr); }
+  .icon-grid.wide { grid-template-columns: repeat(3, 1fr); }
+  .topbar .navico { flex: none; opacity: .9; }
   table { font-size: .8rem; } .cardbody { overflow-x: auto; }
 }
 @media (prefers-reduced-motion: reduce) { aside, .burger span { transition: none; } }

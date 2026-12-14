@@ -1,12 +1,16 @@
 import react from '@vitejs/plugin-react'
 import { defineConfig, loadEnv } from 'vite'
 
-// Data aplikasi: the dev server proxies /sources/<app> to each app's /api/portal/summary and adds the token.
-// The token stays on the server side (no VITE_ prefix, so it is never bundled into the browser).
-// shortcut: dev-only proxy, replace with the portal backend before deploying the portal.
+// In dev: /api proxies to the local Laravel portal backend (127.0.0.1:8001).
+// Optional /sources/<app> proxy is kept for standalone frontend testing with .env.local.
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '')
-  const proxy = {}
+  const proxy = {
+    '/api': {
+      target: env.PORTAL_BACKEND_URL || 'http://127.0.0.1:8001',
+      changeOrigin: true,
+    },
+  }
   for (const app of ['marketing', 'presensi', 'quotation']) {
     const url = env[`${app.toUpperCase()}_URL`], token = env[`${app.toUpperCase()}_TOKEN`]
     if (!url || !token) continue

@@ -1,19 +1,14 @@
-import { createContext, useContext, useEffect, useState } from 'react'
+import { createContext, useContext, useEffect, useRef, useState } from 'react'
 import GridLayout, { useContainerWidth, verticalCompactor } from 'react-grid-layout'
 import 'react-grid-layout/css/styles.css'
-import { SEED } from './seed'
-import { METRICS, PERIODS, SOURCES, canSee, getSummary, rupiah } from './connectors'
+import { METRICS, PERIODS, SOURCES, api, canSee, getSummary, getToken, rupiah, setToken } from './connectors'
 
 // The signed-in user, so blocks can hide data sources the role may not see.
 const UserCtx = createContext(null)
 import { COLS, SWATCHES, ICON_NAMES, Icon, TEMPLATES, LAYOUTS } from './graphics'
 
-// shortcut: data in localStorage + plaintext demo passwords, prototype only. Upgrade to Laravel API + hashed auth before real use.
-const KEY = 'skmi-portal-v1'
 const uid = () => Math.random().toString(36).slice(2, 9)
 const today = () => new Date().toISOString().slice(0, 10)
-
-const load = () => { try { return JSON.parse(localStorage.getItem(KEY)) || SEED } catch { return SEED } }
 
 // Status words get a colour chip; colour carries a real state only (PCM DESIGN.md).
 const STATUS = { Aktif: 'ok', Lunas: 'ok', Selesai: 'ok', Perpanjang: 'warn', Pending: 'warn', Interview: 'warn', 'Tes teknis': 'warn', Kedaluwarsa: 'bad', Telat: 'bad' }
@@ -48,13 +43,19 @@ export const freeSpot = (blocks, w, h) => {
 console.assert(JSON.stringify(freeSpot([{ x: 0, y: 0, w: 4, h: 4 }], 4, 4)) === '{"x":4,"y":0}', 'freeSpot')
 
 export default function App() {
-  const [db, setDb] = useState(load)
-  const [user, setUser] = useState(() => db.users.find(u => u.id === sessionStorage.getItem('uid')) || null)
+  const [user, setUser] = useState(null)
+  const [booting, setBooting] = useState(() => !!getToken())
+  const [users, setUsers] = useState([])
+  const [menus, setMenus] = useState([])
+  const [spaceLoading, setSpaceLoading] = useState(false)
+  const [spaceErr, setSpaceErr] = useState('')
+  const [saveState, setSaveState] = useState('') // '' | 'saving' | 'error'
   const [viewId, setViewId] = useState(null) // admin can inspect another account, read-only
   const [pageId, setPageId] = useState(null)
   const [editing, setEditing] = useState(false)
   const [sel, setSel] = useState(null) // block open in the side inspector
   const [picker, setPicker] = useState(null) // 'row' | 'block' | { fill: slotId }
+  const [iconTarget, setIconTarget] = useState(null) // { kind: 'menu'|'page', menuId?, id }
   const [navOpen, setNavOpen] = useState(false) // phone drawer
   useEffect(() => setNavOpen(false), [pageId, viewId])
   // Phone top bar hides while scrolling down and returns on any scroll up.
@@ -68,24 +69,74 @@ export default function App() {
   const [closed, setClosed] = useState(new Set()) // collapsed menus in the sidebar
   const toggle = id => setClosed(s => { const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n })
   const ask = (title, body, run) => setDialog({ title, body, run })
-  useEffect(() => localStorage.setItem(KEY, JSON.stringify(db)), [db])
 
-  if (!user) return <Login users={db.users} onLogin={u => { sessionStorage.setItem('uid', u.id); setUser(u) }} />
+  useEffect(() => {
+    if (!getToken()) return
+    api('/api/me')
+      .then(res => setUser(res.user))
+      .catch(() => { setToken(null); setUser(null) })
+      .finally(() => setBooting(false))
+  }, [])
 
-  const ownerId = (user.admin && viewId) || user.id
-  const owner = db.users.find(u => u.id === ownerId)
+  useEffect(() => {
+    if (!user?.admin) { setUsers([]); return }
+    api('/api/users').then(res => setUsers(res.users || [])).catch(() => setUsers([]))
+  }, [user])
+
+  const ownerId = (user?.admin && viewId) || user?.id
+  useEffect(() => {
+    if (!user || !ownerId) return
+    let dead = false
+    setSpaceLoading(true)
+    setSpaceErr('')
+    const path = ownerId === user.id ? '/api/spaces' : `/api/spaces/${ownerId}`
+    api(path)
+      .then(res => { if (!dead) setMenus(res.menus || []) })
+      .catch(e => { if (!dead) { setMenus([]); setSpaceErr(e.message) } })
+      .finally(() => { if (!dead) setSpaceLoading(false) })
+    return () => { dead = true }
+  }, [user, ownerId])
+
+  const saveTimer = useRef(null)
+  useEffect(() => () => clearTimeout(saveTimer.current), [])
+
+  if (booting) return <div className="login"><p className="muted">Memuat portal...</p></div>
+  if (!user) return <Login onLogin={(u, token) => { setToken(token); setUser(u) }} />
+
+  const owner = users.find(u => u.id === ownerId) || user
   const own = ownerId === user.id
-  const menus = db.spaces[ownerId] || []
   // A menu has its own canvas (its landing page); pageId may point at a menu or at one of its sub menus.
   const selMenu = menus.find(m => m.id === pageId)
   const menu = selMenu || menus.find(m => m.pages.some(p => p.id === pageId)) || menus[0]
   const page = selMenu || menu?.pages.find(p => p.id === pageId) || menu
   const isMenuView = !!page && page === menu
 
-  const save = fn => setDb(d => { const c = structuredClone(d); c.spaces[user.id] ??= []; fn(c.spaces[user.id]); return c })
+  const persistMenus = next => {
+    setSaveState('saving')
+    clearTimeout(saveTimer.current)
+    saveTimer.current = setTimeout(() => {
+      api('/api/spaces', { method: 'PUT', body: JSON.stringify({ menus: next }) })
+        .then(() => setSaveState(''))
+        .catch(() => setSaveState('error'))
+    }, 300)
+  }
+  const save = fn => setMenus(prev => {
+    const next = structuredClone(prev)
+    fn(next)
+    persistMenus(next)
+    return next
+  })
   const editPage = fn => save(ms => { const p = [...ms, ...ms.flatMap(m => m.pages)].find(p => p.id === page.id); p.blocks ??= []; fn(p) })
   const addMenu = t => { const id = uid(); save(ms => ms.push({ id, title: t, pages: [], blocks: [{ id: uid(), type: 'shortcuts', x: 0, y: 0, w: COLS, h: 6, title: 'Sub menu' }] })); setPageId(id) }
   const addPage = (menuId, t) => { const id = uid(); save(ms => ms.find(m => m.id === menuId).pages.push({ id, title: t, blocks: [] })); setPageId(id) }
+  const setNavIcon = (target, icon) => save(ms => {
+    const m = ms.find(x => x.id === (target.kind === 'menu' ? target.id : target.menuId))
+    const item = target.kind === 'menu' ? m : m?.pages.find(q => q.id === target.id)
+    if (item) icon ? (item.icon = icon) : delete item.icon
+  })
+  const iconModalItem = iconTarget && (iconTarget.kind === 'menu'
+    ? menus.find(m => m.id === iconTarget.id)
+    : menus.find(m => m.id === iconTarget.menuId)?.pages.find(q => q.id === iconTarget.id))
   const isEditing = own && editing
   const selBlock = page?.blocks?.find(b => b.id === sel)
   const changeBlock = nb => editPage(p => { p.blocks = p.blocks.map(b => b.id === nb.id ? nb : b) })
@@ -104,27 +155,36 @@ export default function App() {
     <div className={'shell' + (navOpen ? ' nav-open' : '')}>
       <div className={'topbar' + (barHidden && !navOpen ? ' hidden' : '')}>
         <button className="burger" aria-label={navOpen ? 'Tutup menu' : 'Buka menu'} aria-expanded={navOpen} onClick={() => setNavOpen(!navOpen)}><span /><span /><span /></button>
+        {page?.icon && <Icon name={page.icon} className="navico" />}
         <b>{page?.title || 'SKMI Group'}</b>
       </div>
       {navOpen && <div className="scrim" onClick={() => setNavOpen(false)} />}
       <aside>
         <div className="brand">SKMI Group<small>{owner.name}, {owner.division}</small></div>
-        {user.admin && <label className="viewas">Lihat portal akun
-          <select value={ownerId} onChange={e => { setViewId(e.target.value); setPageId(null) }}>
-            {db.users.map(u => <option key={u.id} value={u.id}>{u.name} ({u.division})</option>)}
+        {user.admin && users.length > 0 && <label className="viewas">Lihat portal akun
+          <select value={ownerId} onChange={e => { setViewId(e.target.value); setPageId(null); setEditing(false); setSel(null) }}>
+            {users.map(u => <option key={u.id} value={u.id}>{u.name} ({u.division})</option>)}
           </select>
         </label>}
-        <div className="navs" onClick={e => e.target.closest('.item, .menu-title') && !e.target.closest('.chevbtn, .x, input') && setNavOpen(false)}>
+        <div className="navs" onClick={e => e.target.closest('.item, .menu-title') && !e.target.closest('.chevbtn, .x, .navico-btn, input') && setNavOpen(false)}>
           {menus.map(m => (
             <nav key={m.id}>
               <div className={'menu-title' + (m.id === page?.id ? ' active' : m.id === menu?.id ? ' current' : '')} role="button" tabIndex={0} onClick={() => { setPageId(m.id); closed.has(m.id) && toggle(m.id) }} onKeyDown={e => e.key === 'Enter' && setPageId(m.id)}>
                 <span className="chevbtn" role="button" tabIndex={0} aria-expanded={!closed.has(m.id)} aria-label={(closed.has(m.id) ? 'Buka ' : 'Tutup ') + m.title} onClick={e => { e.stopPropagation(); toggle(m.id) }} onKeyDown={e => { if (e.key === 'Enter') { e.stopPropagation(); toggle(m.id) } }}><span className={'chev' + (closed.has(m.id) ? '' : ' open')} /></span>
+                {m.icon && (own
+                  ? <button type="button" className="navico-btn" title="Ganti ikon menu" aria-label={'Ganti ikon ' + m.title} onClick={e => { e.stopPropagation(); setIconTarget({ kind: 'menu', id: m.id }) }}><Icon name={m.icon} className="navico" /></button>
+                  : <Icon name={m.icon} className="navico" />)}
                 {own ? <Editable value={m.title} onSave={t => save(ms => { ms.find(x => x.id === m.id).title = t })} /> : <span>{m.title}</span>}
+                {own && !m.icon && <button type="button" className="x ico-add" title="Pilih ikon menu" aria-label={'Pilih ikon ' + m.title} onClick={e => { e.stopPropagation(); setIconTarget({ kind: 'menu', id: m.id }) }}><Icon name="ico_pick" className="navico-sm" /></button>}
                 {own && <button className="x" title="Hapus menu" onClick={e => { e.stopPropagation(); ask(`Hapus menu ${m.title}?`, 'Semua sub menu dan isinya ikut terhapus.', () => save(ms => ms.splice(ms.findIndex(x => x.id === m.id), 1))) }}>&times;</button>}
               </div>
               {!closed.has(m.id) && <div className="subs">{m.pages.map(p => (
                 <div key={p.id} className={'item' + (p.id === page?.id ? ' active' : '')} onClick={() => setPageId(p.id)}>
+                  {p.icon && (own
+                    ? <button type="button" className="navico-btn" title="Ganti ikon sub menu" aria-label={'Ganti ikon ' + p.title} onClick={e => { e.stopPropagation(); setIconTarget({ kind: 'page', menuId: m.id, id: p.id }) }}><Icon name={p.icon} className="navico" /></button>
+                    : <Icon name={p.icon} className="navico" />)}
                   {own ? <Editable value={p.title} onSave={t => save(ms => { ms.find(x => x.id === m.id).pages.find(q => q.id === p.id).title = t })} /> : <span>{p.title}</span>}
+                  {own && !p.icon && <button type="button" className="x ico-add" title="Pilih ikon sub menu" aria-label={'Pilih ikon ' + p.title} onClick={e => { e.stopPropagation(); setIconTarget({ kind: 'page', menuId: m.id, id: p.id }) }}><Icon name="ico_pick" className="navico-sm" /></button>}
                   {own && <button className="x" title="Hapus sub menu" onClick={e => { e.stopPropagation(); ask(`Hapus ${p.title}?`, 'Semua blok di halaman ini ikut terhapus.', () => save(ms => { const x = ms.find(x => x.id === m.id); x.pages = x.pages.filter(q => q.id !== p.id) })) }}>&times;</button>}
                 </div>
               ))}
@@ -135,12 +195,16 @@ export default function App() {
         </div>
         <div className="me">
           <div><b>{user.name}</b><small>{user.admin ? 'Administrator' : user.division}</small></div>
-          <button className="ghost xs" onClick={() => { sessionStorage.removeItem('uid'); setUser(null); setViewId(null) }}>Keluar</button>
+          <button className="ghost xs" onClick={() => { api('/api/logout', { method: 'POST' }).catch(() => {}); setToken(null); setUser(null); setViewId(null); setPageId(null); setMenus([]) }}>Keluar</button>
         </div>
       </aside>
 
       <main>
-        {!page ? (
+        {spaceLoading ? (
+          <div className="start"><p className="muted">Memuat portal...</p></div>
+        ) : spaceErr ? (
+          <div className="start"><p className="err">{spaceErr}</p></div>
+        ) : !page ? (
           <div className="start">
             {!own ? <p className="muted">{owner.name} belum menyusun portal.</p>
               : !menu ? <><h2>Buat menu pertama</h2><p className="muted">Menu adalah kelompok, misal HRD GA. Di dalamnya ada sub menu seperti Legalitas atau Timeline.</p>
@@ -149,7 +213,7 @@ export default function App() {
           </div>
         ) : <>
           <div className="pagehead">
-            <div><small className="muted">{isMenuView ? 'Menu' : menu.title}</small><h1>{page.title}</h1></div>
+            <div><small className="muted">{isMenuView ? 'Menu' : menu.title}{saveState === 'saving' ? ' · Menyimpan...' : saveState === 'error' ? ' · Gagal menyimpan' : ''}</small><h1 className="pagetitle">{page.icon && <Icon name={page.icon} className="pageico" />}{page.title}</h1></div>
             {own ? <button onClick={() => { setEditing(!editing); setSel(null) }}>{editing ? 'Selesai' : 'Edit layout'}</button> : <span className="badge">Hanya lihat</span>}
           </div>
           {isEditing && <div className="palette" role="toolbar" aria-label="Tambah ke kanvas">
@@ -173,6 +237,9 @@ export default function App() {
       {picker && <Picker kind={picker === 'row' ? 'row' : 'block'} onClose={() => setPicker(null)}
         onRow={cols => { addRow(cols); setPicker(null) }}
         onBlock={type => { picker.fill ? fillSlot(picker.fill, type) : addBlock(type); setPicker(null) }} />}
+      {iconModalItem && <IconModal title={iconModalItem.title} value={iconModalItem.icon}
+        onPick={icon => { setNavIcon(iconTarget, icon); setIconTarget(null) }}
+        onClose={() => setIconTarget(null)} />}
       {dialog && <Dialog title={dialog.title} body={dialog.body} onYes={dialog.run} onClose={() => setDialog(null)} />}
     </div>
     </UserCtx.Provider>
@@ -239,16 +306,28 @@ function AddInline({ label, placeholder, onAdd, open, strong }) {
   )
 }
 
-function Login({ users, onLogin }) {
-  const [f, setF] = useState({ username: '', password: '' }), [err, setErr] = useState('')
-  const submit = e => { e.preventDefault(); const u = users.find(u => u.username === f.username && u.password === f.password); u ? onLogin(u) : setErr('Username atau password salah') }
+function Login({ onLogin }) {
+  const [f, setF] = useState({ username: '', password: '' }), [err, setErr] = useState(''), [busy, setBusy] = useState(false)
+  const submit = async e => {
+    e.preventDefault()
+    setErr('')
+    setBusy(true)
+    try {
+      const res = await api('/api/login', { method: 'POST', body: JSON.stringify(f) })
+      onLogin(res.user, res.token)
+    } catch (ex) {
+      setErr(ex.message || 'Username atau password salah')
+    } finally {
+      setBusy(false)
+    }
+  }
   return (
     <form className="login" onSubmit={submit}>
       <h1>SKMI Group</h1>
       <label>Username<input value={f.username} onChange={e => setF({ ...f, username: e.target.value })} autoFocus /></label>
       <label>Password<input type="password" value={f.password} onChange={e => setF({ ...f, password: e.target.value })} /></label>
       {err && <p className="err">{err}</p>}
-      <button>Masuk</button>
+      <button disabled={busy}>{busy ? 'Memeriksa...' : 'Masuk'}</button>
       <small className="muted">Demo: admin/admin, hrd/hrd, finance/finance, finance2/finance2, ops/ops</small>
     </form>
   )
@@ -333,7 +412,7 @@ function Block({ b, editable, onChange, onDelete, subs, go, mode = 'canvas', sel
           : <ol className="timeline">{[...b.items].sort((a, c) => (a[0] || '').localeCompare(c[0] || '')).map((it, i) => <li key={i} className={it[0] < today() ? 'past' : ''}><time>{it[0]}</time>{it[1]}</li>)}</ol>)}
 
         {b.type === 'shortcuts' && (subs.length
-          ? <div className="shortcuts">{subs.map(p => <button key={p.id} className="shortcut" onClick={() => go(p.id)}><b>{p.title}</b><small>{(p.blocks || []).filter(x => x.type !== 'empty').length} blok</small></button>)}</div>
+          ? <div className="shortcuts">{subs.map(p => <button key={p.id} className="shortcut" onClick={() => go(p.id)}><span className="shortcut-top">{p.icon && <Icon name={p.icon} className="shortcut-ico" />}<b>{p.title}</b></span><small>{(p.blocks || []).filter(x => x.type !== 'empty').length} blok</small></button>)}</div>
           : <p className="muted">Belum ada sub menu. Tambah lewat sidebar.</p>)}
 
         {b.type === 'data' && (editing ? <MetricSelect b={b} set={set} /> : <DataView metric={b.metric} periode={b.periode} />)}
@@ -355,10 +434,6 @@ function StylePanel({ b, set }) {
           return <button key={s.name} title={s.name} aria-label={'Warna ' + s.name} className={'sw' + (on ? ' on' : '')} style={{ background: s.bg }} onClick={() => set(accent ? { accent: s.bg } : { bg: s.bg === '#ffffff' ? undefined : s.bg, fg: s.bg === '#ffffff' ? undefined : s.fg })} /> })}
       </div>
       <div className="stylerow">
-        {!['divider', 'progress', 'badge', 'quote', 'image'].includes(b.type) && <select value={b.icon || ''} onChange={e => set({ icon: e.target.value || undefined })} aria-label="Ikon">
-          <option value="">Tanpa ikon</option>
-          {Object.entries(ICON_NAMES).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
-        </select>}
         <span className="seg" role="group" aria-label="Rata teks">
           {[['left', 'Kiri'], ['center', 'Tengah'], ['right', 'Kanan']].map(([v, l]) => <button key={v} className={(b.align || (b.type === 'heading' ? 'center' : 'left')) === v ? 'on' : ''} onClick={() => set({ align: v })}>{l}</button>)}
         </span>
@@ -370,6 +445,44 @@ function StylePanel({ b, set }) {
         </>}
         {b.type === 'image' && <select value={b.fit || 'cover'} onChange={e => set({ fit: e.target.value })} aria-label="Posisi gambar"><option value="cover">Penuhi kotak</option><option value="contain">Tampil utuh</option></select>}
         {!NOTITLE.has(b.type) && <label className="check"><input type="checkbox" checked={!!b.frameless} onChange={e => set({ frameless: e.target.checked })} />Sembunyikan judul</label>}
+      </div>
+      {!['divider', 'progress', 'badge', 'quote', 'image'].includes(b.type) && (
+        <IconPicker value={b.icon} onChange={icon => set({ icon })} />
+      )}
+    </div>
+  )
+}
+
+function IconPicker({ value, onChange, wide }) {
+  return (
+    <div className="iconpicker">
+      <div className="iconpicker-head">
+        <span>Ikon</span>
+        <span className="iconpicker-cur">
+          {value ? <><Icon name={value} className="btnico" />{ICON_NAMES[value]}</> : 'Tanpa ikon'}
+        </span>
+      </div>
+      <div className={'icon-grid' + (wide ? ' wide' : '')} role="radiogroup" aria-label="Pilih ikon">
+        <button type="button" role="radio" aria-checked={!value} className={'icon-tile' + (!value ? ' on' : '')} onClick={() => onChange(undefined)} title="Tanpa ikon">
+          <Icon name="ico_none" /><span>Tanpa</span>
+        </button>
+        {Object.entries(ICON_NAMES).map(([k, l]) => (
+          <button key={k} type="button" role="radio" aria-checked={value === k} className={'icon-tile' + (value === k ? ' on' : '')} onClick={() => onChange(k)} title={l}>
+            <Icon name={k} /><span>{l}</span>
+          </button>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+function IconModal({ title, value, onPick, onClose }) {
+  useEffect(() => { const k = e => e.key === 'Escape' && onClose(); addEventListener('keydown', k); return () => removeEventListener('keydown', k) }, [onClose])
+  return (
+    <div className="backdrop" onClick={onClose}>
+      <div className="picker iconmodal" role="dialog" aria-modal="true" aria-labelledby="ip-t" onClick={e => e.stopPropagation()}>
+        <div className="picker-head"><h2 id="ip-t">Ikon: {title}</h2><button className="ghost xs" onClick={onClose}>Tutup</button></div>
+        <IconPicker value={value} onChange={onPick} wide />
       </div>
     </div>
   )
@@ -433,16 +546,28 @@ function DataView({ metric, periode }) {
 
 function DataLoad({ m, periode }) {
   const [res, setRes] = useState(null)
-  useEffect(() => { let on = true; getSummary(m.source, periode).then(r => on && setRes(r)); return () => { on = false } }, [m.source, periode])
+  const [tick, setTick] = useState(0)
+  useEffect(() => {
+    let on = true
+    getSummary(m.source, periode, tick > 0).then(r => on && setRes(r))
+    return () => { on = false }
+  }, [m.source, periode, tick])
   if (!res) return <div className="dataview"><div className="skeleton" /></div>
   const d = res.data
-  if (!d) return <p className="muted">Data {SOURCES[m.source]} gagal dimuat ({res.error}). Coba muat ulang halaman.</p>
+  if (!d) return (
+    <div className="dataview">
+      <p className="err">Data {SOURCES[m.source]} gagal dimuat ({res.error}).</p>
+      <button type="button" className="ghost xs" onClick={() => setTick(t => t + 1)}>Coba lagi</button>
+    </div>
+  )
   const v = m.get(d)
   const at = new Date(d.updated_at)
   // Today: time only, so the footer fits small cards.
   const when = at.toDateString() === new Date().toDateString() ? at.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }) : at.toLocaleString('id-ID', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
   const foot = <small className={'datafoot ' + res.state}>
     {SOURCES[m.source]}{periode ? ', ' + PERIODS[m.source][periode].toLowerCase() : ''}{res.state === 'contoh' ? ', data contoh (belum tersambung)' : res.state === 'lama' ? `, data lama ${when}, sumber sedang tidak bisa diakses` : `, ${when}`}
+    {' · '}
+    <button type="button" className="link" onClick={() => setTick(t => t + 1)}>Segarkan</button>
   </small>
   if (m.kind === 'list') return <div className="dataview">{v.length ? <table><thead><tr>{m.cols.map(c => <th key={c}>{c}</th>)}</tr></thead><tbody>{v.map((r, i) => <tr key={i}>{r.map((c, j) => <td key={j}>{c}</td>)}</tr>)}</tbody></table> : <p className="muted">Belum ada data periode ini.</p>}{foot}</div>
   if (m.kind === 'bars') { const max = Math.max(1, ...v.map(r => r[1])); return <div className="dataview"><div className="bars">{v.map(([l, n]) => <div key={l} className="bar" title={`${l}: ${n >= 1e6 ? rupiah(n) : n}`}><i style={{ height: (n / max * 100) + '%' }} /><span>{l}</span></div>)}</div>{foot}</div> }

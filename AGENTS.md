@@ -17,7 +17,7 @@ Show real data from all 3 ecosystems on the portal dashboard:
 | E-Presensi | `D:\Magang\absen\epresensi\server` (Express + MySQL) | VPS, PM2 | `GET /api/portal/summary` written and tested locally; deploy pack in `deploy/` |
 | Sistem Marketing | Laravel; local copy `D:\Magang\sistem-marketing\backend` (server copy is not a git repo) | cPanel, API `https://api-marketing.cakralab.my.id` | LIVE since 2026-12-14 (`routes/portal.php`) |
 | Quotation | Laravel, repo `sistem-quotation` (deployed by git pull + config/route cache) | cPanel, API `https://api-sistemquotation.cakralab.my.id` | Installed on server 2026-12-14 (`routes/portal.php`), but that API subdomain has no public DNS record, so it is unreachable from outside. Commit `routes/portal.php` + the require line to the quotation repo, else a git-pull deploy may conflict |
-| Portal backend | not created; planned `backend/` (Laravel) | cPanel | TODO |
+| Portal backend | `backend/` (Laravel + MySQL) | cPanel | Auth, per-account spaces in MySQL, and `/api/summary/{source}` proxy with 5m cache + stale fallback + division check |
 
 Next tasks in order:
 1. Deploy both packs in `deploy/` and verify the numbers against each app's own admin dashboard with real data.
