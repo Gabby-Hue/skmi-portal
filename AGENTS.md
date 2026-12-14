@@ -32,6 +32,7 @@ Next tasks in order:
 - Do not modify the other apps' repos beyond adding the summary route unless the user asks. Develop and test locally first; never edit production servers directly. Ship as an upload pack in `deploy/` with a `CARA-PASANG.txt` (backup, replace, env, restart, curl test, rollback).
 - Counting rules must match the source app's own dashboard, not be reinvented. Presensi: `src/utils/dayCount.ts` (present beats leave, `[TELAT]`/`[LEMBUR]` are not leave, rejected ignored, late = clock-in after office `late_deadline`, default 10:00). Marketing: omset = deal/finish/close, realisasi = finish only, laba = omset - HPP - overhead - komisi - approved expenses.
 - Access per division lives in `SOURCE_ACCESS` (`frontend/src/connectors.js`): presensi -> HRD GA, marketing -> Finance, admin sees all. The backend must enforce the same, not only the UI.
+- Survive app updates: in each app the endpoint lives in its own file (presensi: `server/src/portal.js`, wired by one `require('./portal').register(...)` line in `index.js`). Any update pack for those apps must keep that file and line. The portal backend must keep the last good payload and show it with its `updated_at` plus a "data lama" note when an endpoint fails or returns an unexpected shape; one broken source must never break the page.
 - Never commit `D:\Magang\absen\epresensi\cpanel\mailbox-credentials.txt` or any `.env`.
 
 ## Frontend facts
