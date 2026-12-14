@@ -1,0 +1,59 @@
+{
+  "updated_at": "2026-12-14T08:40:00+07:00",
+  "quotation_bulan_ini": 18,
+  "nilai_quotation_bulan_ini": 945000000,
+  "quotation_sukses": 41,
+  "quotation_sukses_pct": 62.1,
+  "draft_quotation": 4,
+  "draft_invoice": 2,
+  "piutang": 380000000,
+  "piutang_count": 9,
+  "lewat_tempo": 95000000,
+  "lewat_tempo_count": 3,
+  "lunas_bulan_ini": 260000000,
+  "pengajuan_invoice": 2,
+  "umur_piutang": {
+    "belum_jatuh_tempo": 285000000,
+    "lewat_1_30": 60000000,
+    "lewat_31_60": 35000000,
+    "lewat_60": 0
+  },
+  "tren_bulanan": [
+    {
+      "bulan": "Jul",
+      "quotation": 0,
+      "tagihan": 310000000,
+      "lunas": 0
+    },
+    {
+      "bulan": "Agu",
+      "quotation": 0,
+      "tagihan": 420000000,
+      "lunas": 0
+    },
+    {
+      "bulan": "Sep",
+      "quotation": 0,
+      "tagihan": 280000000,
+      "lunas": 0
+    },
+    {
+      "bulan": "Okt",
+      "quotation": 0,
+      "tagihan": 515000000,
+      "lunas": 0
+    },
+    {
+      "bulan": "Nov",
+      "quotation": 0,
+      "tagihan": 470000000,
+      "lunas": 0
+    },
+    {
+      "bulan": "Des",
+      "quotation": 0,
+      "tagihan": 390000000,
+      "lunas": 0
+    }
+  ]
+}

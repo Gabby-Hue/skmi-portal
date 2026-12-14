@@ -32,6 +32,24 @@ function portalDayStatus(employeeIds, rows) {
   console.assert(r.hadir === 1 && r.izin_sakit === 1 && r.belum_absen === 2, 'portalDayStatus', r);
 }
 
+// Baris yang berlaku di tanggal d: absen di tanggal itu, atau izin/sakit beberapa hari yang rentangnya mencakup d
+// (izin 12-16 tercatat dengan date = tanggal pengajuan, start_date/end_date = rentang izinnya).
+const day10 = (v) => (v == null ? '' : String(v).slice(0, 10));
+function rowsOn(rows, d) {
+  return rows.filter((a) => day10(a.date) === d
+    || ((a.type === 'izin_sakit' || a.session_type === 'izin_sakit') && a.start_date && a.end_date && day10(a.start_date) <= d && day10(a.end_date) >= d));
+}
+
+{
+  const rows = [
+    { user_id: 1, date: '2026-12-12', type: 'izin_sakit', session_type: 'izin_sakit', reason: 'cuti', start_date: '2026-12-12', end_date: '2026-12-16' },
+    { user_id: 2, date: '2026-12-14', type: 'luring', session_type: 'masuk' },
+  ];
+  const r = portalDayStatus([1, 2, 3], rowsOn(rows, '2026-12-14'));
+  console.assert(r.hadir === 1 && r.izin_sakit === 1 && r.belum_absen === 1, 'rowsOn izin beberapa hari', r);
+  console.assert(rowsOn(rows, '2026-12-17').length === 0, 'rowsOn di luar rentang');
+}
+
 module.exports.register = (app, pool, { todayWIB, addDays, wibNowNaive }) => {
   // Kontrak: skmi-portal/docs/kontrak-endpoint.md. Aturan hitung sama dengan src/utils/dayCount.ts.
   app.get('/api/portal/summary', async (req, res) => {
@@ -42,17 +60,18 @@ module.exports.register = (app, pool, { todayWIB, addDays, wibNowNaive }) => {
       const [emps] = await pool.query("SELECT id, department FROM users WHERE role = 'employee'");
       const ids = emps.map((e) => e.id);
       const [rows] = await pool.query(
-        `SELECT a.user_id, a.date, a.type, a.session_type, a.reason, a.approval_status, a.clock_in_time,
+        `SELECT a.user_id, a.date, a.type, a.session_type, a.reason, a.approval_status, a.clock_in_time, a.start_date, a.end_date,
                 COALESCE(o.late_deadline, '10:00') AS late_deadline
            FROM attendances a
            LEFT JOIN users u ON u.id = a.user_id
            LEFT JOIN office_settings o ON o.office_name = a.office_name AND o.company_id <=> u.company_id
-          WHERE a.date BETWEEN ? AND ?`,
-        [from, today]
+          WHERE a.date BETWEEN ? AND ?
+             OR ((a.type = 'izin_sakit' OR a.session_type = 'izin_sakit') AND a.start_date <= ? AND a.end_date >= ?)`,
+        [from, today, today, from]
       );
       const [[{ pending }]] = await pool.query("SELECT COUNT(*) AS pending FROM attendances WHERE approval_status = 'pending'");
 
-      const todayRows = rows.filter((a) => a.date.slice(0, 10) === today);
+      const todayRows = rowsOn(rows, today);
       const day = portalDayStatus(ids, todayRows);
       // Terlambat: absen masuk sesudah batas telat kantor (jam disimpan WIB tanpa zona).
       const late = new Set(todayRows
@@ -77,7 +96,7 @@ module.exports.register = (app, pool, { todayWIB, addDays, wibNowNaive }) => {
           .sort((a, b) => b.total - a.total),
         tren_7_hari: [...Array(7)].map((_, i) => {
           const tanggal = addDays(from, i);
-          return { tanggal, hadir: portalDayStatus(ids, rows.filter((a) => a.date.slice(0, 10) === tanggal)).hadir };
+          return { tanggal, hadir: portalDayStatus(ids, rowsOn(rows, tanggal)).hadir };
         }),
       });
     } catch (err) {
@@ -87,3 +106,4 @@ module.exports.register = (app, pool, { todayWIB, addDays, wibNowNaive }) => {
   });
 };
 module.exports.portalDayStatus = portalDayStatus;
+module.exports.rowsOn = rowsOn;

@@ -1,8 +1,10 @@
 <?php
 
 use App\Http\Controllers\Api\AuthController;
+use App\Http\Controllers\Api\SourceController;
 use App\Http\Controllers\Api\SpaceController;
-use App\Http\Controllers\Api\SummaryController;
+use App\Http\Controllers\Api\UserController;
+use App\Http\Middleware\AdminOnly;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Route;
 
@@ -21,10 +23,27 @@ Route::post('/login', [AuthController::class, 'login'])->middleware('throttle:20
 Route::middleware('portal.auth')->group(function () {
     Route::post('/logout', [AuthController::class, 'logout']);
     Route::get('/me', [AuthController::class, 'me']);
-    Route::get('/users', [AuthController::class, 'users']);
+    Route::get('/meta', [AuthController::class, 'meta']);
 
+    // Susunan menu per akun. Admin boleh membaca milik akun lain (baca saja).
     Route::get('/spaces/{userId?}', [SpaceController::class, 'show'])->whereNumber('userId');
     Route::put('/spaces', [SpaceController::class, 'update']);
 
-    Route::get('/summary/{source}', [SummaryController::class, 'show']);
+    // Data satu sumber untuk blok Data aplikasi; akses divisi dicek di backend. ?periode= dan ?refresh=1.
+    Route::get('/sources/{id}/data', [SourceController::class, 'data'])->middleware('throttle:120,1');
+
+    Route::middleware(AdminOnly::class)->group(function () {
+        Route::get('/sources', [SourceController::class, 'index']);
+        Route::post('/sources', [SourceController::class, 'store']);
+        Route::post('/sources/test', [SourceController::class, 'test'])->middleware('throttle:20,1');
+        Route::put('/sources/{id}', [SourceController::class, 'update']);
+        Route::delete('/sources/{id}', [SourceController::class, 'destroy']);
+        Route::post('/sources/{id}/refresh', [SourceController::class, 'refresh'])->middleware('throttle:20,1');
+
+        Route::get('/users', [UserController::class, 'index']);
+        Route::post('/users', [UserController::class, 'store']);
+        Route::put('/users/{id}', [UserController::class, 'update']);
+        Route::delete('/users/{id}', [UserController::class, 'destroy']);
+        Route::put('/access', [UserController::class, 'access']);
+    });
 });

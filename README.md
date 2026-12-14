@@ -12,10 +12,10 @@ Target fase ini: **dashboard portal menampilkan data dari 3 ekosistem**.
 
 | Ekosistem | Stack | Hosting | Endpoint ringkasan | Status |
 |---|---|---|---|---|
-| E-Presensi | Express + MySQL | VPS (PM2 + Nginx) | `GET /api/portal/summary` | Selesai di kode, siap dipasang (`deploy/`) |
+| E-Presensi | Express + MySQL | VPS (PM2 + Nginx) | `GET /api/portal/summary` | Live di VPS |
 | Sistem Marketing | Laravel + MySQL | cPanel (marketing.cakralab.my.id) | `GET /api/portal/summary` | Live di server |
 | Quotation | Laravel + MySQL | cPanel | `GET /api/portal/summary` | Terpasang di server; subdomain API belum punya DNS publik |
-| Backend portal | Laravel + MySQL | cPanel (`backend/`) | memanggil 3 endpoint di atas | Selesai di kode, migrasi & terhubung ke frontend |
+| Backend portal | Laravel 13 (`backend/`), SQLite di laptop, MySQL di cPanel | cPanel | memanggil 3 endpoint di atas + sumber tambahan, menyimpan akun dan susunan menu | Selesai di lokal, belum dipasang |
 
 Selesai berarti: login sebagai HRD melihat data presensi asli, Finance melihat data marketing dan quotation asli, admin melihat semuanya, tanpa data contoh.
 
@@ -24,7 +24,8 @@ Di luar scope fase ini: menulis data balik ke aplikasi lain, notifikasi, single 
 ## Struktur
 
 ```
-frontend/   React 19 + Vite, prototype portal (data di localStorage)
+frontend/   React 19 + Vite, portal (susunan menu masih di localStorage)
+backend/    Laravel 12: login, pengguna & akses, sumber data, proxy ke endpoint (lihat backend/README.md)
 docs/       kontrak-endpoint.md: format JSON tiap endpoint ringkasan
 deploy/     paket siap upload per aplikasi + CARA-PASANG.txt
 ```
@@ -37,7 +38,9 @@ Cukup jalankan satu perintah di folder root (atau klik dua kali `mulai.bat` di W
 npm start
 ```
 
-Skrip otomatis menginstal dependency yang belum ada, membuat `.env` + SQLite database lokal kalau belum ada, menjalankan migrasi & data awal, lalu menyalakan backend (`http://127.0.0.1:8001`) dan frontend (`http://localhost:5181`).
+Skrip otomatis menginstal dependency yang belum ada, membuat `.env` + SQLite database lokal kalau belum ada, menjalankan migrasi & data awal, lalu menyalakan backend (`http://127.0.0.1:8010`) dan frontend (`http://localhost:5181`).
+
+Backend butuh PHP 8.3 ke atas. Kalau `php` di PATH lebih lama, tunjuk PHP lain: `PHP_BIN=D:/php84/php.exe npm start`. Untuk data asli, login sebagai admin lalu buka Pengaturan > Sumber data, klik Sambungkan pada tiap aplikasi dan isi alamat API serta tokennya.
 
 Akun demo: `admin/admin`, `hrd/hrd`, `finance/finance`, `finance2/finance2`, `finance3/finance3`, `ops/ops`.
 

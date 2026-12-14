@@ -1,0 +1,100 @@
+{
+  "updated_at": "2026-12-14T08:40:00+07:00",
+  "omset": 1840000000,
+  "realisasi": 1210000000,
+  "belum_lunas": 630000000,
+  "target_omset": 2500000000,
+  "capaian_pct": 73.6,
+  "transaksi_per_status": {
+    "deal": 14,
+    "finish": 22,
+    "close": 5,
+    "batal": 2
+  },
+  "customer_baru": 37,
+  "fee_menunggu": 48500000,
+  "biaya_menunggu": 12300000,
+  "laba_bersih": 412000000,
+  "top_marketing": [
+    {
+      "nama": "Dimas",
+      "omset": 520000000,
+      "capaian_pct": 104
+    },
+    {
+      "nama": "Putri",
+      "omset": 410000000,
+      "capaian_pct": 82
+    },
+    {
+      "nama": "Yoga",
+      "omset": 260000000,
+      "capaian_pct": 52
+    }
+  ],
+  "sales_total": 25,
+  "sales_aktif": 24,
+  "transaksi_deal": 14,
+  "transaksi_finish": 22,
+  "biaya_total": 43300000,
+  "biaya_pengajuan": 18,
+  "terbayar_pct": 65.8,
+  "customer_direct": 30,
+  "customer_affiliate": 7,
+  "klik_affiliate": 412,
+  "aktivitas": 156,
+  "fee_total": 96000000,
+  "fee_dibayar": 47500000,
+  "fee_dibayar_pct": 49.5,
+  "biaya_disetujui": 31000000,
+  "biaya_operasional": 38000000,
+  "biaya_tak_terduga": 5300000,
+  "omset_per_cabang": [
+    {
+      "nama": "Surabaya",
+      "omset": 980000000
+    },
+    {
+      "nama": "Jakarta",
+      "omset": 860000000
+    }
+  ],
+  "omset_per_pt": [
+    {
+      "nama": "PT Contoh",
+      "omset": 1840000000
+    }
+  ],
+  "tren_bulanan": [
+    {
+      "bulan": "Jul",
+      "omset": 1200000000,
+      "realisasi": 900000000
+    },
+    {
+      "bulan": "Agu",
+      "omset": 1500000000,
+      "realisasi": 1200000000
+    },
+    {
+      "bulan": "Sep",
+      "omset": 1100000000,
+      "realisasi": 800000000
+    },
+    {
+      "bulan": "Okt",
+      "omset": 1900000000,
+      "realisasi": 1500000000
+    },
+    {
+      "bulan": "Nov",
+      "omset": 2100000000,
+      "realisasi": 1700000000
+    },
+    {
+      "bulan": "Des",
+      "omset": 1840000000,
+      "realisasi": 1210000000
+    }
+  ]
+}

@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\PortalToken;
 use App\Models\User;
+use App\Support\Repo;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
@@ -28,7 +29,7 @@ class AuthController extends Controller
         PortalToken::create([
             'user_id' => $user->id,
             'token_hash' => hash('sha256', $plain),
-            'expires_at' => now()->addDays(7),
+            'expires_at' => now()->addDays(config('portal.token_days')),
         ]);
 
         return response()->json([
@@ -55,16 +56,16 @@ class AuthController extends Controller
         return response()->json(['user' => $user->toPortalArray()]);
     }
 
-    public function users(Request $request): JsonResponse
+    /** Sumber data yang boleh dilihat akun ini (untuk pemilih blok Data aplikasi). */
+    public function meta(Request $request): JsonResponse
     {
-        /** @var User $user */
-        $user = $request->attributes->get('portal_user');
-        if (! $user->is_admin) {
-            return response()->json(['error' => 'Hanya admin yang dapat melihat daftar akun.'], 403);
-        }
+        /** @var User $me */
+        $me = $request->attributes->get('portal_user');
+        $sources = array_values(array_filter(Repo::sources(), fn ($s) => Repo::canSee($me, $s) && ($s['enabled'] ?? true)));
 
         return response()->json([
-            'users' => User::orderBy('id')->get()->map(fn (User $u) => $u->toPortalArray())->values(),
+            'source_types' => config('portal.source_types'),
+            'sources' => array_map(fn ($s) => Repo::publicSource($s, false), $sources),
         ]);
     }
 }

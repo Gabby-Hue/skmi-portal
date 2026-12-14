@@ -5,7 +5,7 @@ export const COLS = 24
 export const SWATCHES = [
   { name: 'Putih', bg: '#ffffff', fg: '#0f172a' },
   { name: 'Abu', bg: '#f1f5f9', fg: '#0f172a' },
-  { name: 'Biru', bg: '#1d4ed8', fg: '#ffffff' },
+  { name: 'Biru', bg: '#30419b', fg: '#ffffff' },
   { name: 'Navy', bg: '#0d3b66', fg: '#ffffff' },
   { name: 'Oranye', bg: '#f26b3a', fg: '#ffffff' },
   { name: 'Hijau', bg: '#15803d', fg: '#ffffff' },
@@ -44,6 +44,7 @@ const P = {
   t_quote: <path d="M7 7H4v6h3l-1 4M17 7h-3v6h3l-1 4" />,
   ico_pick: <><rect x="3" y="3" width="18" height="18" rx="4" /><circle cx="12" cy="12" r="3.5" /></>,
   ico_none: <><circle cx="12" cy="12" r="8" /><path d="M7 17 17 7" /></>,
+  t_refresh: <><path d="M20 11a8 8 0 1 0-2.3 5.7" /><path d="M20 4v7h-7" /></>,
 }
 export const ICON_NAMES = { users: 'Orang', gear: 'Aktivitas', gift: 'Nilai', heart: 'Relasi', truck: 'Pengiriman', pie: 'Sumber daya', money: 'Uang', doc: 'Dokumen', calendar: 'Kalender', building: 'Gedung', chart: 'Grafik', check: 'Selesai', star: 'Bintang', flag: 'Target' }
 
@@ -74,7 +75,7 @@ export const TEMPLATES = {
     box(14, 19, 10, 7, 'Revenue Streams', 'Dari mana pemasukan datang?', 'money'),
   ]},
   kpi: { label: 'Ringkasan 4 angka', blocks: [
-    t('heading', 0, 0, 6, 6, { text: 'Rp 1,84 M', caption: 'Pemasukan', bg: '#1d4ed8', fg: '#ffffff', size: 'm', frameless: true }),
+    t('heading', 0, 0, 6, 6, { text: 'Rp 1,84 M', caption: 'Pemasukan', bg: '#30419b', fg: '#ffffff', size: 'm', frameless: true }),
     t('heading', 6, 0, 6, 6, { text: 'Rp 1,21 M', caption: 'Pengeluaran', bg: '#0d3b66', fg: '#ffffff', size: 'm', frameless: true }),
     t('heading', 12, 0, 6, 6, { text: '6', caption: 'Invoice terbuka', bg: '#fef3c7', fg: '#78350f', size: 'm', frameless: true }),
     t('heading', 18, 0, 6, 6, { text: '25', caption: 'Tanggal closing', bg: '#f1f5f9', fg: '#0f172a', size: 'm', frameless: true }),

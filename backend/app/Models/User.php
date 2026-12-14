@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Support\Repo;
 use Database\Factories\UserFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -47,15 +48,12 @@ class User extends Authenticatable
         return $this->hasOne(PortalSpace::class);
     }
 
+    /** Akses per divisi diatur admin di halaman Pengguna & akses (tabel portal_settings). */
     public function canSeeSource(string $source): bool
     {
-        if ($this->is_admin) {
-            return true;
-        }
+        $s = Repo::findSource($source);
 
-        $divisions = config("portal.sources.{$source}.divisions", []);
-
-        return in_array($this->division, $divisions, true);
+        return $s !== null && Repo::canSee($this, $s);
     }
 
     public function toPortalArray(): array

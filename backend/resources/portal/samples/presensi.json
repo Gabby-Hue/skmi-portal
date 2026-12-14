@@ -1,0 +1,61 @@
+{
+  "updated_at": "2026-12-14T08:45:00+07:00",
+  "total_karyawan": 86,
+  "hadir": 71,
+  "terlambat": 6,
+  "izin_sakit": 5,
+  "belum_absen": 10,
+  "menunggu_persetujuan": 3,
+  "per_departemen": [
+    {
+      "nama": "Operasional",
+      "hadir": 32,
+      "total": 36
+    },
+    {
+      "nama": "Marketing",
+      "hadir": 18,
+      "total": 22
+    },
+    {
+      "nama": "Finance",
+      "hadir": 9,
+      "total": 10
+    },
+    {
+      "nama": "HRD GA",
+      "hadir": 12,
+      "total": 18
+    }
+  ],
+  "tren_7_hari": [
+    {
+      "tanggal": "2026-12-08",
+      "hadir": 79
+    },
+    {
+      "tanggal": "2026-12-09",
+      "hadir": 81
+    },
+    {
+      "tanggal": "2026-12-10",
+      "hadir": 77
+    },
+    {
+      "tanggal": "2026-12-11",
+      "hadir": 80
+    },
+    {
+      "tanggal": "2026-12-12",
+      "hadir": 74
+    },
+    {
+      "tanggal": "2026-12-13",
+      "hadir": 40
+    },
+    {
+      "tanggal": "2026-12-14",
+      "hadir": 71
+    }
+  ]
+}

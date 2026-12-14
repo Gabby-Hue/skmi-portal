@@ -101,7 +101,7 @@ Lokasi: `routes/portal.php`. Rumus sama dengan `Api\\DashboardController@index` 
 | Sistem Marketing | Finance, Admin |
 | Quotation | Finance, Admin |
 
-Diatur di `SOURCE_ACCESS` pada `frontend/src/connectors.js`.
+Bawaan seperti di atas; admin mengubahnya di halaman Pengguna & akses. Backend portal yang menerapkan aturan ini.
 
 ## Langkah berikutnya
 

@@ -71,98 +71,171 @@ class PortalApiTest extends TestCase
             ->assertJsonPath('menus.0.title', 'Arsip Finance');
     }
 
-    public function test_summary_proxy_cek_divisi_kirim_token_dan_cache_5_menit(): void
+    private function auth(string $token): array
     {
-        Cache::flush();
-        config([
-            'portal.sources.marketing.url' => 'http://marketing.test',
-            'portal.sources.marketing.token' => '0123456789abcdef0123456789abcdef',
-            'portal.sources.presensi.url' => 'http://presensi.test',
-            'portal.sources.presensi.token' => 'fedcba9876543210fedcba9876543210',
-        ]);
-
-        Http::fake([
-            'http://marketing.test/api/portal/summary' => Http::response([
-                'updated_at' => '2026-12-14T10:00:00+07:00',
-                'omset' => 500000000,
-            ], 200),
-            'http://presensi.test/api/portal/summary' => Http::response([
-                'updated_at' => '2026-12-14T10:00:00+07:00',
-                'hadir' => 70,
-            ], 200),
-        ]);
-
-        $hrdToken = $this->loginAs('hrd', 'hrd');
-        $finToken = $this->loginAs('finance', 'finance');
-        $opsToken = $this->loginAs('ops', 'ops');
-        $admToken = $this->loginAs('admin', 'admin');
-
-        // Divisi terlarang ditolak 403 di backend
-        $this->getJson('/api/summary/marketing', ['Authorization' => 'Bearer '.$hrdToken])->assertStatus(403);
-        $this->getJson('/api/summary/presensi', ['Authorization' => 'Bearer '.$finToken])->assertStatus(403);
-        $this->getJson('/api/summary/marketing', ['Authorization' => 'Bearer '.$opsToken])->assertStatus(403);
-
-        // Finance boleh akses marketing -> kirim X-Portal-Token dan cache 5 menit
-        $this->getJson('/api/summary/marketing', ['Authorization' => 'Bearer '.$finToken])
-            ->assertStatus(200)
-            ->assertJsonPath('omset', 500000000);
-
-        // Admin akses marketing -> ambil dari cache (total HTTP ke marketing tetap 1x)
-        $this->getJson('/api/summary/marketing', ['Authorization' => 'Bearer '.$admToken])
-            ->assertStatus(200)
-            ->assertJsonPath('omset', 500000000);
-
-        // HRD akses presensi -> sukses
-        $this->getJson('/api/summary/presensi', ['Authorization' => 'Bearer '.$hrdToken])
-            ->assertStatus(200)
-            ->assertJsonPath('hadir', 70);
-
-        Http::assertSentCount(2);
-        Http::assertSent(fn ($req) => $req->url() === 'http://marketing.test/api/portal/summary'
-            && $req->hasHeader('X-Portal-Token', '0123456789abcdef0123456789abcdef'));
+        return ['Authorization' => 'Bearer '.$token];
     }
 
-    public function test_summary_proxy_mendukung_quotation_periode_dan_fallback_data_lama(): void
+    /** Admin mengisi alamat dan token sumber bawaan lewat halaman Sumber data. */
+    private function connect(string $id, string $url, string $token): void
+    {
+        $adm = $this->loginAs('admin', 'admin');
+        $this->putJson('/api/sources/'.$id, ['name' => ucfirst($id), 'type' => 'skmi', 'url' => $url, 'token' => $token, 'enabled' => true], $this->auth($adm))->assertOk();
+    }
+
+    public function test_data_sumber_cek_divisi_kirim_token_dan_cache_5_menit(): void
     {
         Cache::flush();
-        config([
-            'portal.sources.marketing.url' => 'http://marketing.test',
-            'portal.sources.marketing.token' => '0123456789abcdef0123456789abcdef',
-            'portal.sources.quotation.url' => 'http://quotation.test',
-            'portal.sources.quotation.token' => 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+        $this->connect('marketing', 'http://marketing.test', '0123456789abcdef0123456789abcdef');
+        $this->connect('presensi', 'http://presensi.test', 'fedcba9876543210fedcba9876543210');
+        Http::fake([
+            'http://marketing.test/api/portal/summary*' => Http::response(['updated_at' => '2026-12-14T10:00:00+07:00', 'omset' => 500000000], 200),
+            'http://presensi.test/api/portal/summary*' => Http::response(['updated_at' => '2026-12-14T10:00:00+07:00', 'hadir' => 70], 200),
         ]);
 
+        $hrd = $this->loginAs('hrd', 'hrd');
+        $fin = $this->loginAs('finance', 'finance');
+        $ops = $this->loginAs('ops', 'ops');
+        $adm = $this->loginAs('admin', 'admin');
+
+        // Divisi terlarang ditolak 403 di backend
+        $this->getJson('/api/sources/marketing/data', $this->auth($hrd))->assertStatus(403);
+        $this->getJson('/api/sources/presensi/data', $this->auth($fin))->assertStatus(403);
+        $this->getJson('/api/sources/marketing/data', $this->auth($ops))->assertStatus(403);
+
+        // Finance boleh marketing; admin memakai cache yang sama (HTTP ke marketing tetap 1x)
+        $this->getJson('/api/sources/marketing/data', $this->auth($fin))->assertOk()->assertJsonPath('data.omset', 500000000)->assertJsonPath('sample', false);
+        $this->getJson('/api/sources/marketing/data', $this->auth($adm))->assertOk()->assertJsonPath('data.omset', 500000000);
+        $this->getJson('/api/sources/presensi/data', $this->auth($hrd))->assertOk()->assertJsonPath('data.hadir', 70);
+
+        Http::assertSentCount(2);
+        Http::assertSent(fn ($req) => str_starts_with($req->url(), 'http://marketing.test/api/portal/summary')
+            && $req->hasHeader('X-Portal-Token', '0123456789abcdef0123456789abcdef'));
+
+        // /api/meta hanya mendaftar sumber yang boleh dilihat
+        $this->getJson('/api/meta', $this->auth($hrd))->assertOk()->assertJsonCount(1, 'sources')->assertJsonPath('sources.0.id', 'presensi');
+    }
+
+    public function test_periode_dan_data_lama_saat_sumber_gagal(): void
+    {
+        Cache::flush();
+        $this->connect('marketing', 'http://marketing.test', '0123456789abcdef0123456789abcdef');
+        $this->connect('quotation', 'http://quotation.test', 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa');
         Http::fake([
-            'http://marketing.test/api/portal/summary?periode=bulan' => Http::response([
-                'updated_at' => '2026-12-14T10:00:00+07:00',
-                'omset' => 250000000,
-            ], 200),
-            'http://quotation.test/api/portal/summary' => Http::sequence()
+            'http://marketing.test/api/portal/summary?periode=bulan' => Http::response(['updated_at' => '2026-12-14T10:00:00+07:00', 'omset' => 250000000], 200),
+            'http://quotation.test/api/portal/summary*' => Http::sequence()
                 ->push(['updated_at' => '2026-12-14T09:00:00+07:00', 'quotation_bulan_ini' => 12], 200)
                 ->push(['error' => 'upstream down'], 500),
         ]);
+        $fin = $this->loginAs('finance', 'finance');
+        $hrd = $this->loginAs('hrd', 'hrd');
 
-        $finToken = $this->loginAs('finance', 'finance');
-        $hrdToken = $this->loginAs('hrd', 'hrd');
+        $this->getJson('/api/sources/quotation/data', $this->auth($hrd))->assertStatus(403);
+        $this->getJson('/api/sources/marketing/data?periode=bulan', $this->auth($fin))
+            ->assertOk()->assertJsonPath('periode', 'bulan')->assertJsonPath('data.omset', 250000000);
 
-        // HRD ditolak akses quotation
-        $this->getJson('/api/summary/quotation', ['Authorization' => 'Bearer '.$hrdToken])->assertStatus(403);
+        // Pertama sukses, lalu Segarkan (refresh=1) gagal: tetap tampil data terakhir, ditandai stale
+        $this->getJson('/api/sources/quotation/data', $this->auth($fin))->assertOk()->assertJsonPath('data.quotation_bulan_ini', 12);
+        $this->getJson('/api/sources/quotation/data?refresh=1', $this->auth($fin))
+            ->assertOk()->assertJsonPath('stale', true)->assertJsonPath('data.quotation_bulan_ini', 12);
+    }
 
-        // Marketing menerima ?periode=bulan
-        $this->getJson('/api/summary/marketing?periode=bulan', ['Authorization' => 'Bearer '.$finToken])
-            ->assertStatus(200)
-            ->assertHeader('X-Portal-State', 'live')
-            ->assertJsonPath('omset', 250000000);
+    public function test_tanpa_url_atau_token_memakai_data_contoh(): void
+    {
+        Cache::flush();
+        Http::fake();
+        $fin = $this->loginAs('finance', 'finance');
 
-        // Quotation pertama sukses (live), lalu saat refresh gagal -> kembalikan payload terakhir dengan header lama
-        $this->getJson('/api/summary/quotation', ['Authorization' => 'Bearer '.$finToken])
-            ->assertStatus(200)
-            ->assertHeader('X-Portal-State', 'live')
-            ->assertJsonPath('quotation_bulan_ini', 12);
+        $this->getJson('/api/sources/marketing/data', $this->auth($fin))->assertOk()->assertJsonPath('sample', true);
+        Http::assertNothingSent();
+    }
 
-        $this->getJson('/api/summary/quotation?refresh=1', ['Authorization' => 'Bearer '.$finToken])
-            ->assertStatus(200)
-            ->assertHeader('X-Portal-State', 'lama')
-            ->assertJsonPath('quotation_bulan_ini', 12);
+    public function test_admin_atur_akses_divisi_dan_sumber_bawaan_terkunci(): void
+    {
+        $adm = $this->loginAs('admin', 'admin');
+        $hrd = $this->loginAs('hrd', 'hrd');
+        $fin = $this->loginAs('finance', 'finance');
+
+        // Non-admin tidak bisa membuka halaman pengaturan
+        $this->getJson('/api/sources', $this->auth($fin))->assertStatus(403);
+        $this->putJson('/api/access', [], $this->auth($fin))->assertStatus(403);
+
+        // Beri HRD GA akses marketing
+        $this->putJson('/api/access', [
+            'divisions' => ['HRD GA', 'Finance', 'Operasional'],
+            'access' => ['presensi' => ['HRD GA'], 'marketing' => ['Finance', 'HRD GA'], 'quotation' => ['Finance']],
+        ], $this->auth($adm))->assertOk();
+        $this->getJson('/api/sources/marketing/data', $this->auth($hrd))->assertOk();
+
+        // Divisi yang masih dipakai tidak bisa dihapus
+        $this->putJson('/api/access', ['divisions' => ['Finance', 'Operasional'], 'access' => []], $this->auth($adm))->assertStatus(422);
+
+        // Sumber bawaan bisa diubah dari tampilan, tapi tidak bisa dihapus (dipakai dashboard)
+        $this->deleteJson('/api/sources/marketing', [], $this->auth($adm))->assertStatus(422);
+    }
+
+    public function test_sumber_tambahan_token_terenkripsi_dan_tidak_dikirim_ke_browser(): void
+    {
+        $adm = $this->loginAs('admin', 'admin');
+        $res = $this->postJson('/api/sources', [
+            'name' => 'Rekap Gudang', 'type' => 'json_api', 'url' => 'https://contoh.test/stok',
+            'headers' => [['name' => 'Authorization', 'value' => 'Bearer rahasia-sekali-123']],
+            'refresh_minutes' => 10, 'enabled' => true,
+        ], $this->auth($adm))->assertStatus(201);
+        $id = $res->json('source.id');
+
+        $raw = \Illuminate\Support\Facades\DB::table('portal_settings')->where('key', 'sources')->value('value');
+        $this->assertStringNotContainsString('rahasia-sekali-123', $raw);
+        $this->assertStringNotContainsString('rahasia-sekali-123', $this->getJson('/api/sources', $this->auth($adm))->getContent());
+        $this->getJson('/api/sources', $this->auth($adm))->assertJsonFragment(['id' => $id, 'name' => 'Rekap Gudang']);
+    }
+
+    public function test_admin_kelola_pengguna(): void
+    {
+        $adm = $this->loginAs('admin', 'admin');
+        $res = $this->postJson('/api/users', ['name' => 'Tono', 'username' => 'tono', 'password' => 'rahasia1', 'division' => 'Operasional'], $this->auth($adm))->assertStatus(201);
+        $id = $res->json('user.id');
+        $this->assertTrue(Hash::check('rahasia1', User::find($id)->password));
+
+        $tono = $this->loginAs('tono', 'rahasia1');
+        $this->getJson('/api/spaces', $this->auth($tono))->assertOk()->assertJsonPath('menus', []);
+
+        // Ganti password: sesi lama keluar
+        $this->putJson('/api/users/'.$id, ['password' => 'rahasia2'], $this->auth($adm))->assertOk();
+        $this->getJson('/api/me', $this->auth($tono))->assertStatus(401);
+
+        $me = User::where('username', 'admin')->first();
+        $this->deleteJson('/api/users/'.$me->id, [], $this->auth($adm))->assertStatus(422);
+        $this->deleteJson('/api/users/'.$id, [], $this->auth($adm))->assertOk();
+        $this->assertNull(User::find($id));
+    }
+
+    public function test_sumber_bawaan_diisi_dari_tampilan_token_terenkripsi(): void
+    {
+        Cache::flush();
+        Http::fake(['https://api-marketing.contoh.id/api/portal/summary*' => Http::response(['updated_at' => '2026-12-14T10:00:00+07:00', 'omset' => 9], 200)]);
+        $adm = $this->loginAs('admin', 'admin');
+
+        // Alamat dasar saja; jalur /api/portal/summary ditambahkan otomatis
+        $this->putJson('/api/sources/marketing', ['name' => 'Sistem Marketing', 'type' => 'skmi', 'url' => 'https://api-marketing.contoh.id', 'token' => str_repeat('t', 40)], $this->auth($adm))
+            ->assertOk()->assertJsonPath('source.has_token', true)->assertJsonPath('source.builtin', true)->assertJsonMissingPath('source.token');
+        $this->assertStringNotContainsString(str_repeat('t', 40), \Illuminate\Support\Facades\DB::table('portal_settings')->where('key', 'sources')->value('value'));
+
+        $this->getJson('/api/sources/marketing/data', $this->auth($adm))->assertOk()->assertJsonPath('sample', false)->assertJsonPath('data.omset', 9);
+
+        // Ubah nama tanpa mengisi token: token lama tetap dipakai
+        $this->putJson('/api/sources/marketing', ['name' => 'Marketing', 'type' => 'skmi', 'url' => 'https://api-marketing.contoh.id'], $this->auth($adm))->assertOk()->assertJsonPath('source.has_token', true);
+        // Kosongkan alamat: kembali ke data contoh
+        $this->putJson('/api/sources/marketing', ['name' => 'Marketing', 'type' => 'skmi', 'url' => ''], $this->auth($adm))->assertOk();
+        $this->getJson('/api/sources/marketing/data', $this->auth($adm))->assertOk()->assertJsonPath('sample', true);
+    }
+
+    public function test_alamat_jaringan_internal_ditolak(): void
+    {
+        $adm = $this->loginAs('admin', 'admin');
+        foreach (['http://127.0.0.1:3306/x.csv', 'http://localhost/x.csv', 'http://192.168.1.10/x.csv', 'http://169.254.169.254/latest'] as $url) {
+            $this->postJson('/api/sources/test', ['name' => 'x', 'type' => 'csv_url', 'url' => $url], $this->auth($adm))
+                ->assertStatus(422)->assertJsonPath('error', 'Alamat jaringan internal tidak diizinkan. Pakai alamat publik aplikasinya.');
+        }
     }
 }
