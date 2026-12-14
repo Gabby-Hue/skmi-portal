@@ -12,7 +12,7 @@ export default defineConfig(({ mode }) => {
     if (!url || !token) continue
     proxy[`/sources/${app}`] = {
       target: url, changeOrigin: true, secure: true,
-      rewrite: () => '/api/portal/summary',
+      rewrite: (p) => '/api/portal/summary' + (p.includes('?') ? p.slice(p.indexOf('?')) : ''),
       headers: { 'X-Portal-Token': token },
     }
   }

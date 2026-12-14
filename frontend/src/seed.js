@@ -58,10 +58,10 @@ const finance = (who) => [
       b('data', 8, 8, 4, 3, { title: 'Pengajuan invoice menunggu', metric: 'quotation.pengajuan' }),
     ]),
     page('Dashboard Marketing', [
-      b('data', 0, 0, 3, 3, { title: 'Omset bulan ini', metric: 'marketing.omset' }),
+      b('data', 0, 0, 3, 3, { title: 'Omset', metric: 'marketing.omset' }),
       b('data', 3, 0, 3, 3, { title: 'Capaian target', metric: 'marketing.capaian' }),
       b('data', 6, 0, 3, 3, { title: 'Sudah lunas', metric: 'marketing.realisasi' }),
-      b('data', 9, 0, 3, 3, { title: 'Laba bersih bulan ini', metric: 'marketing.laba' }),
+      b('data', 9, 0, 3, 3, { title: 'Laba bersih', metric: 'marketing.laba' }),
       b('data', 0, 3, 7, 5, { title: 'Omset per bulan', metric: 'marketing.tren' }),
       b('data', 7, 3, 5, 5, { title: 'Performa marketing', metric: 'marketing.top' }),
       b('data', 0, 8, 4, 3, { title: 'Fee menunggu pencairan', metric: 'marketing.fee_menunggu' }),
@@ -100,7 +100,7 @@ const admin = () => [
   menu('Beranda', [], [
     b('data', 0, 0, 3, 3, { title: 'Hadir hari ini', metric: 'presensi.hadir' }),
     b('data', 3, 0, 3, 3, { title: 'Belum absen', metric: 'presensi.belum_absen' }),
-    b('data', 6, 0, 3, 3, { title: 'Omset bulan ini', metric: 'marketing.omset' }),
+    b('data', 6, 0, 3, 3, { title: 'Omset', metric: 'marketing.omset' }),
     b('data', 9, 0, 3, 3, { title: 'Capaian target', metric: 'marketing.capaian' }),
     b('text', 0, 3, 12, 3, { title: 'Selamat datang', body: 'Gunakan pilihan "Lihat portal akun" di sidebar untuk memantau portal tiap karyawan.' }),
     b('table', 0, 6, 7, 6, { title: 'Akun Aktif', rows: [['Nama', 'Divisi', 'Menu'], ['Rina', 'HRD GA', '2'], ['Budi', 'Finance', '1'], ['Dewi', 'Finance', '1'], ['Agus', 'Finance', '0'], ['Sari', 'Operasional', '1']] }),

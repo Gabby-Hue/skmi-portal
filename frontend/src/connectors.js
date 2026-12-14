@@ -10,6 +10,8 @@ export const SOURCE_ACCESS = {
 }
 export const canSee = (user, source) => user.admin || SOURCE_ACCESS[source]?.includes(user.division)
 
+// Sources whose endpoint accepts ?periode= (semua | tahun | bulan).
+export const PERIODS = { marketing: { semua: 'Semua periode', tahun: 'Tahun ini', bulan: 'Bulan ini' } }
 export const SOURCES = { presensi: 'E-Presensi', marketing: 'Sistem Marketing', quotation: 'Quotation' }
 
 // Metrics picked from the existing admin dashboards:
@@ -24,25 +26,30 @@ export const METRICS = {
   'presensi.per_departemen': { source: 'presensi', label: 'Kehadiran per departemen', kind: 'list', cols: ['Departemen', 'Hadir', 'Total'], get: d => d.per_departemen.map(r => [r.nama, r.hadir, r.total]) },
   'presensi.tren': { source: 'presensi', label: 'Kehadiran 7 hari terakhir', kind: 'bars', get: d => d.tren_7_hari.map(r => [r.tanggal.slice(5), r.hadir]) },
 
-  'marketing.omset': { source: 'marketing', label: 'Omset bulan ini', kind: 'currency', get: d => d.omset },
+  'marketing.omset': { source: 'marketing', label: 'Omset', kind: 'currency', get: d => d.omset },
   'marketing.capaian': { source: 'marketing', label: 'Capaian target', kind: 'percent', get: d => d.capaian_pct, sub: d => `Target ${rupiah(d.target_omset)}` },
   'marketing.realisasi': { source: 'marketing', label: 'Sudah lunas', kind: 'currency', get: d => d.realisasi, sub: d => `Belum lunas ${rupiah(d.belum_lunas)}` },
   'marketing.transaksi': { source: 'marketing', label: 'Transaksi per status', kind: 'list', cols: ['Status', 'Jumlah'], get: d => Object.entries(d.transaksi_per_status) },
-  'marketing.customer_baru': { source: 'marketing', label: 'Customer baru bulan ini', kind: 'number', get: d => d.customer_baru },
+  'marketing.customer_baru': { source: 'marketing', label: 'Customer baru', kind: 'number', get: d => d.customer_baru },
   'marketing.fee_menunggu': { source: 'marketing', label: 'Fee menunggu pencairan', kind: 'currency', get: d => d.fee_menunggu },
   'marketing.biaya_menunggu': { source: 'marketing', label: 'Biaya operasional menunggu', kind: 'currency', get: d => d.biaya_menunggu },
-  'marketing.laba': { source: 'marketing', label: 'Laba bersih bulan ini', kind: 'currency', get: d => d.laba_bersih },
-  'marketing.top': { source: 'marketing', label: 'Performa marketing', kind: 'list', cols: ['Nama', 'Omset', 'Capaian'], get: d => d.top_marketing.map(r => [r.nama, rupiah(r.omset), r.capaian_pct + '%']) },
+  'marketing.laba': { source: 'marketing', label: 'Laba bersih', kind: 'currency', get: d => d.laba_bersih },
+  'marketing.top': { source: 'marketing', label: 'Performa marketing', kind: 'list', cols: ['Nama', 'Omset', 'Capaian'], get: d => d.top_marketing.map(r => [r.nama, rupiah(r.omset), r.capaian_pct.toLocaleString('id-ID') + '%']) },
   'marketing.tren': { source: 'marketing', label: 'Omset per bulan', kind: 'bars', get: d => d.tren_bulanan.map(r => [r.bulan, r.omset]) },
+  'marketing.sales': { source: 'marketing', label: 'Sales marketing', kind: 'number', get: d => d.sales_total, sub: d => d.sales_aktif + ' aktif' },
+  'marketing.deal_finish': { source: 'marketing', label: 'Transaksi deal / finish', kind: 'number', get: d => d.transaksi_deal + d.transaksi_finish, sub: d => `${d.transaksi_finish} finish, ${d.transaksi_deal} deal` },
+  'marketing.pengeluaran': { source: 'marketing', label: 'Total pengeluaran biaya', kind: 'currency', get: d => d.biaya_total, sub: d => `${d.biaya_pengajuan} pengajuan, ${rupiah(d.biaya_menunggu)} pending` },
+  'marketing.terbayar': { source: 'marketing', label: 'Persentase terbayar', kind: 'percent', get: d => d.terbayar_pct, sub: d => 'Piutang ' + rupiah(d.belum_lunas) },
+  'marketing.reimb_ops': { source: 'marketing', label: 'Reimbursement operasional', kind: 'currency', get: d => d.biaya_operasional, sub: d => d.biaya_klaim_disetujui + ' klaim disetujui' },
+  'marketing.reimb_tak_terduga': { source: 'marketing', label: 'Reimbursement tak terduga', kind: 'currency', get: d => d.biaya_tak_terduga },
   'marketing.tren_realisasi': { source: 'marketing', label: 'Realisasi (lunas) per bulan', kind: 'bars', get: d => d.tren_bulanan.map(r => [r.bulan, r.realisasi]) },
   'marketing.per_cabang': { source: 'marketing', label: 'Omset per cabang', kind: 'list', cols: ['Cabang', 'Omset'], get: d => d.omset_per_cabang.map(r => [r.nama, rupiah(r.omset)]) },
   'marketing.per_pt': { source: 'marketing', label: 'Omset per PT', kind: 'list', cols: ['PT', 'Omset'], get: d => d.omset_per_pt.map(r => [r.nama, rupiah(r.omset)]) },
   'marketing.sumber_customer': { source: 'marketing', label: 'Customer direct vs affiliate', kind: 'list', cols: ['Sumber', 'Customer'], get: d => [['Direct', d.customer_direct], ['Affiliate', d.customer_affiliate]] },
-  'marketing.klik': { source: 'marketing', label: 'Klik link affiliate bulan ini', kind: 'number', get: d => d.klik_affiliate },
-  'marketing.aktivitas': { source: 'marketing', label: 'Aktivitas sales bulan ini', kind: 'number', get: d => d.aktivitas },
+  'marketing.klik': { source: 'marketing', label: 'Klik link affiliate', kind: 'number', get: d => d.klik_affiliate },
+  'marketing.aktivitas': { source: 'marketing', label: 'Aktivitas sales', kind: 'number', get: d => d.aktivitas },
   'marketing.fee_dibayar': { source: 'marketing', label: 'Fee sudah dibayar', kind: 'percent', get: d => d.fee_dibayar_pct, sub: d => `${rupiah(d.fee_dibayar)} dari ${rupiah(d.fee_total)}` },
   'marketing.biaya_disetujui': { source: 'marketing', label: 'Biaya operasional disetujui', kind: 'currency', get: d => d.biaya_disetujui },
-  'marketing.biaya_rincian': { source: 'marketing', label: 'Rincian biaya', kind: 'list', cols: ['Jenis', 'Nilai'], get: d => [['Operasional', rupiah(d.biaya_operasional)], ['Tak terduga', rupiah(d.biaya_tak_terduga)]] },
 
   // quotation: Api\DashboardController@index (admin). Money is rupiah only.
   'quotation.bulan_ini': { source: 'quotation', label: 'Quotation bulan ini', kind: 'number', get: d => d.quotation_bulan_ini, sub: d => 'Nilai ' + rupiah(d.nilai_quotation_bulan_ini) },
@@ -56,7 +63,8 @@ export const METRICS = {
   'quotation.tren': { source: 'quotation', label: 'Tagihan terbit per bulan', kind: 'bars', get: d => d.tren_bulanan.map(r => [r.bulan, r.tagihan]) },
 }
 
-export const rupiah = n => 'Rp ' + (n >= 1e9 ? (n / 1e9).toFixed(2).replace('.', ',') + ' M' : n >= 1e6 ? Math.round(n / 1e6) + ' jt' : Math.round(n).toLocaleString('id-ID'))
+// Exact rupiah (matches the source dashboards); only billions are shortened so cards stay readable.
+export const rupiah = n => (n < 0 ? '-Rp ' : 'Rp ') + (Math.abs(n) >= 1e9 ? (Math.abs(n) / 1e9).toLocaleString('id-ID', { maximumFractionDigits: 2 }) + ' M' : Math.round(Math.abs(n)).toLocaleString('id-ID'))
 
 // Fictional sample data in the exact contract shape.
 const MOCK = {
@@ -80,6 +88,7 @@ const MOCK = {
     transaksi_per_status: { deal: 14, finish: 22, close: 5, batal: 2 }, customer_baru: 37,
     fee_menunggu: 48_500_000, biaya_menunggu: 12_300_000, laba_bersih: 412_000_000,
     top_marketing: [{ nama: 'Dimas', omset: 520_000_000, capaian_pct: 104 }, { nama: 'Putri', omset: 410_000_000, capaian_pct: 82 }, { nama: 'Yoga', omset: 260_000_000, capaian_pct: 52 }],
+    sales_total: 25, sales_aktif: 24, transaksi_deal: 14, transaksi_finish: 22, biaya_total: 43_300_000, biaya_pengajuan: 18, terbayar_pct: 65.8,
     customer_direct: 30, customer_affiliate: 7, klik_affiliate: 412, aktivitas: 156, fee_total: 96_000_000, fee_dibayar: 47_500_000, fee_dibayar_pct: 49.5,
     biaya_disetujui: 31_000_000, biaya_operasional: 38_000_000, biaya_tak_terduga: 5_300_000,
     omset_per_cabang: [{ nama: 'Surabaya', omset: 980_000_000 }, { nama: 'Jakarta', omset: 860_000_000 }], omset_per_pt: [{ nama: 'PT Contoh', omset: 1_840_000_000 }],
@@ -90,10 +99,10 @@ const MOCK = {
 // Real data via /sources/<app> (vite proxy). The last good payload is kept so one broken source still shows numbers.
 // Not configured (proxy missing -> 404 from vite) falls back to the sample data, labelled as such.
 const cache = {}
-export async function loadSummary(source) {
-  const key = 'summary-' + source
+export async function loadSummary(source, periode) {
+  const key = 'summary-' + source + (periode ? '-' + periode : '')
   try {
-    const r = await fetch('/sources/' + source)
+    const r = await fetch('/sources/' + source + (periode ? '?periode=' + periode : ''))
     const ok = r.ok && (r.headers.get('content-type') || '').includes('json')
     // No proxy for this source: vite answers with index.html (200) or 404.
     if (!ok && (r.status === 404 || r.ok)) return { data: MOCK[source], state: 'contoh' }
@@ -108,10 +117,11 @@ export async function loadSummary(source) {
   }
 }
 // One request per source per 5 minutes, shared by every block on the page.
-export function getSummary(source) {
-  const hit = cache[source]
+export function getSummary(source, periode) {
+  const id = source + (periode || '')
+  const hit = cache[id]
   if (hit && Date.now() - hit.at < 5 * 60e3) return hit.p
-  const p = loadSummary(source)
-  cache[source] = { at: Date.now(), p }
+  const p = loadSummary(source, periode)
+  cache[id] = { at: Date.now(), p }
   return p
 }

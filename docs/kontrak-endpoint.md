@@ -34,16 +34,23 @@ Hitungan di endpoint harus memakai aturan yang sama: hadir (luring/daring, bukan
 ## Sistem Marketing (Laravel)
 
 Lokasi: `routes/portal.php`. Token dibaca dari `config('services.portal.token')`. Sumber hitungan: `DashboardController@admin` dengan scope admin (semua PT dan cabang), periode bulan berjalan.
+Parameter `?periode=semua` (default, sama dengan dashboard admin tanpa filter) | `tahun` | `bulan`. Target untuk semua/tahun = target tahun berjalan.
 Definisi sama dengan dashboard: omset = transaksi deal/finish/close, realisasi = finish saja, laba bersih = omset - HPP - overhead - komisi - biaya disetujui.
 
 ```json
 {
   "updated_at": "2026-12-14T08:40:00+07:00",
+  "periode": "semua",
   "omset": 1840000000,
   "realisasi": 1210000000,
   "belum_lunas": 630000000,
   "target_omset": 2500000000,
   "capaian_pct": 73.6,
+  "terbayar_pct": 65.8,
+  "transaksi_deal": 14,
+  "transaksi_finish": 22,
+  "sales_total": 25,
+  "sales_aktif": 24,
   "transaksi_per_status": { "deal": 14, "finish": 22, "close": 5, "batal": 2 },
   "customer_baru": 37,
   "customer_direct": 30,
@@ -55,7 +62,10 @@ Definisi sama dengan dashboard: omset = transaksi deal/finish/close, realisasi =
   "fee_dibayar_pct": 49.5,
   "fee_menunggu": 48500000,
   "biaya_menunggu": 12300000,
+  "biaya_total": 43300000,
+  "biaya_pengajuan": 18,
   "biaya_disetujui": 31000000,
+  "biaya_klaim_disetujui": 5,
   "biaya_operasional": 38000000,
   "biaya_tak_terduga": 5300000,
   "laba_bersih": 412000000,

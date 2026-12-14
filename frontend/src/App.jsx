@@ -2,7 +2,7 @@ import { createContext, useContext, useEffect, useState } from 'react'
 import GridLayout, { useContainerWidth, verticalCompactor } from 'react-grid-layout'
 import 'react-grid-layout/css/styles.css'
 import { SEED } from './seed'
-import { METRICS, SOURCES, canSee, getSummary, rupiah } from './connectors'
+import { METRICS, PERIODS, SOURCES, canSee, getSummary, rupiah } from './connectors'
 
 // The signed-in user, so blocks can hide data sources the role may not see.
 const UserCtx = createContext(null)
@@ -336,7 +336,7 @@ function Block({ b, editable, onChange, onDelete, subs, go, mode = 'canvas', sel
           ? <div className="shortcuts">{subs.map(p => <button key={p.id} className="shortcut" onClick={() => go(p.id)}><b>{p.title}</b><small>{(p.blocks || []).filter(x => x.type !== 'empty').length} blok</small></button>)}</div>
           : <p className="muted">Belum ada sub menu. Tambah lewat sidebar.</p>)}
 
-        {b.type === 'data' && (editing ? <MetricSelect b={b} set={set} /> : <DataView metric={b.metric} />)}
+        {b.type === 'data' && (editing ? <MetricSelect b={b} set={set} /> : <DataView metric={b.metric} periode={b.periode} />)}
 
         {b.type === 'embed' && (editing
           ? <input placeholder="URL embed (Google Sheet publish, Form, Looker Studio)" value={b.url} onChange={e => set({ url: e.target.value })} />
@@ -414,28 +414,35 @@ function MetricSelect({ b, set }) {
           {Object.entries(METRICS).filter(([, m]) => m.source === src).map(([k, m]) => <option key={k} value={k}>{m.label}</option>)}
         </select>
       </label>
+      {PERIODS[src] && <label>Periode
+        <select value={b.periode || 'semua'} onChange={e => set({ periode: e.target.value })}>
+          {Object.entries(PERIODS[src]).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+        </select>
+      </label>}
     </div>
   )
 }
 
-function DataView({ metric }) {
+function DataView({ metric, periode }) {
   const user = useContext(UserCtx)
   const m = METRICS[metric]
   if (!m) return <p className="muted">Belum memilih data. Klik Edit.</p>
   if (!canSee(user, m.source)) return <p className="muted">Anda tidak punya akses ke data {SOURCES[m.source]}.</p>
-  return <DataLoad m={m} />
+  return <DataLoad m={m} periode={PERIODS[m.source] ? periode || 'semua' : undefined} />
 }
 
-function DataLoad({ m }) {
+function DataLoad({ m, periode }) {
   const [res, setRes] = useState(null)
-  useEffect(() => { let on = true; getSummary(m.source).then(r => on && setRes(r)); return () => { on = false } }, [m.source])
+  useEffect(() => { let on = true; getSummary(m.source, periode).then(r => on && setRes(r)); return () => { on = false } }, [m.source, periode])
   if (!res) return <div className="dataview"><div className="skeleton" /></div>
   const d = res.data
   if (!d) return <p className="muted">Data {SOURCES[m.source]} gagal dimuat ({res.error}). Coba muat ulang halaman.</p>
   const v = m.get(d)
-  const when = new Date(d.updated_at).toLocaleString('id-ID', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
+  const at = new Date(d.updated_at)
+  // Today: time only, so the footer fits small cards.
+  const when = at.toDateString() === new Date().toDateString() ? at.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }) : at.toLocaleString('id-ID', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
   const foot = <small className={'datafoot ' + res.state}>
-    {SOURCES[m.source]}{res.state === 'contoh' ? ', data contoh (belum tersambung)' : res.state === 'lama' ? `, data lama ${when}, sumber sedang tidak bisa diakses` : `, diperbarui ${when}`}
+    {SOURCES[m.source]}{periode ? ', ' + PERIODS[m.source][periode].toLowerCase() : ''}{res.state === 'contoh' ? ', data contoh (belum tersambung)' : res.state === 'lama' ? `, data lama ${when}, sumber sedang tidak bisa diakses` : `, ${when}`}
   </small>
   if (m.kind === 'list') return <div className="dataview">{v.length ? <table><thead><tr>{m.cols.map(c => <th key={c}>{c}</th>)}</tr></thead><tbody>{v.map((r, i) => <tr key={i}>{r.map((c, j) => <td key={j}>{c}</td>)}</tr>)}</tbody></table> : <p className="muted">Belum ada data periode ini.</p>}{foot}</div>
   if (m.kind === 'bars') { const max = Math.max(1, ...v.map(r => r[1])); return <div className="dataview"><div className="bars">{v.map(([l, n]) => <div key={l} className="bar" title={`${l}: ${n >= 1e6 ? rupiah(n) : n}`}><i style={{ height: (n / max * 100) + '%' }} /><span>{l}</span></div>)}</div>{foot}</div> }
