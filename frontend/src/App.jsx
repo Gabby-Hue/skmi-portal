@@ -395,17 +395,26 @@ function Picker({ kind, onClose, onRow, onBlock }) {
     </div>
   )
 }
+// Two steps: pick the app the data comes from, then the data. Only apps this account may see are listed.
 function MetricSelect({ b, set }) {
   const user = useContext(UserCtx)
   const sources = Object.keys(SOURCES).filter(s => canSee(user, s))
+  const [src, setSrc] = useState(METRICS[b.metric]?.source || sources[0] || '')
   if (!sources.length) return <p className="muted">Akun ini belum punya akses ke data aplikasi.</p>
   return (
-    <select value={b.metric} aria-label="Pilih data" onChange={e => { const m = METRICS[e.target.value]; set({ metric: e.target.value, title: m ? m.label : b.title }) }}>
-      <option value="">Pilih data</option>
-      {sources.map(s => <optgroup key={s} label={SOURCES[s]}>
-        {Object.entries(METRICS).filter(([, m]) => m.source === s).map(([k, m]) => <option key={k} value={k}>{m.label}</option>)}
-      </optgroup>)}
-    </select>
+    <div className="metricpick">
+      <label>Ambil dari
+        <select value={src} onChange={e => setSrc(e.target.value)}>
+          {sources.map(s => <option key={s} value={s}>{SOURCES[s]}</option>)}
+        </select>
+      </label>
+      <label>Data
+        <select value={METRICS[b.metric]?.source === src ? b.metric : ''} onChange={e => { const m = METRICS[e.target.value]; set({ metric: e.target.value, title: m ? m.label : b.title }) }}>
+          <option value="">Pilih data</option>
+          {Object.entries(METRICS).filter(([, m]) => m.source === src).map(([k, m]) => <option key={k} value={k}>{m.label}</option>)}
+        </select>
+      </label>
+    </div>
   )
 }
 

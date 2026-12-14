@@ -46,11 +46,23 @@ Definisi sama dengan dashboard: omset = transaksi deal/finish/close, realisasi =
   "capaian_pct": 73.6,
   "transaksi_per_status": { "deal": 14, "finish": 22, "close": 5, "batal": 2 },
   "customer_baru": 37,
+  "customer_direct": 30,
+  "customer_affiliate": 7,
+  "klik_affiliate": 412,
+  "aktivitas": 156,
+  "fee_total": 96000000,
+  "fee_dibayar": 47500000,
+  "fee_dibayar_pct": 49.5,
   "fee_menunggu": 48500000,
   "biaya_menunggu": 12300000,
+  "biaya_disetujui": 31000000,
+  "biaya_operasional": 38000000,
+  "biaya_tak_terduga": 5300000,
   "laba_bersih": 412000000,
   "top_marketing": [{ "nama": "Dimas", "omset": 520000000, "capaian_pct": 104 }],
-  "tren_bulanan": [{ "bulan": "Des", "omset": 1840000000 }]
+  "omset_per_cabang": [{ "nama": "Surabaya", "omset": 980000000 }],
+  "omset_per_pt": [{ "nama": "PT Contoh", "omset": 1840000000 }],
+  "tren_bulanan": [{ "bulan": "Des", "omset": 1840000000, "realisasi": 1210000000 }]
 }
 ```
 

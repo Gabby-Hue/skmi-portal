@@ -299,3 +299,5 @@ button.danger-fill { background: var(--danger); } button.danger-fill:hover { bac
 .skeleton { height: 2.2rem; width: 60%; border-radius: 6px; background: linear-gradient(90deg, #eef2f7, #e2e8f0, #eef2f7); background-size: 200% 100%; animation: shimmer 1.2s linear infinite; }
 @keyframes shimmer { to { background-position: -200% 0; } }
 @media (prefers-reduced-motion: reduce) { .skeleton { animation: none; } }
+.metricpick { display: grid; gap: 8px; }
+.metricpick label { display: grid; gap: 4px; font-size: .78rem; font-weight: 600; color: var(--muted); }

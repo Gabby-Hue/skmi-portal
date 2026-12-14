@@ -41,6 +41,7 @@ Next tasks in order:
 - 24-column grid (`COLS` in `graphics.jsx`), vertical compaction, no empty space. Phone keeps the laptop layout (scaled gutters), never stack to one column; user rejected that.
 - State in localStorage key `skmi-portal-v1`; session user id in sessionStorage `uid`. Seed users in `seed.js` (plaintext demo passwords, prototype only).
 - Live data (dev): `vite.config.js` proxies `/sources/<app>` to `<APP>_URL/api/portal/summary` and adds `X-Portal-Token` from `<APP>_TOKEN` in `frontend/.env.local` (gitignored; template `.env.example`). `getSummary()` caches 5 min per source; card footer shows state: live, `data contoh` (source not configured), `data lama` (source down, last good payload from localStorage), or an error. Marketing API base is `https://api-marketing.cakralab.my.id` (not `marketing.`, that is the SPA).
+- Adding a data source field: (1) add it to that app's `routes/portal.php` / `src/portal.js` and deploy, (2) add it to the contract, (3) add one `METRICS` entry. The card picker is two steps: source app, then data.
 - Metric catalog `METRICS` in `connectors.js`: `kind` is number | currency | percent | ratio | list | bars. Adding a metric = one entry there plus the field in the contract.
 - Files: `App.jsx` (app, canvas, blocks, inspector, dialogs), `graphics.jsx` (icons, swatches, templates, row layouts), `seed.js`, `connectors.js`, `index.css`.
 

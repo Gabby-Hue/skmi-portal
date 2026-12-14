@@ -34,6 +34,15 @@ export const METRICS = {
   'marketing.laba': { source: 'marketing', label: 'Laba bersih bulan ini', kind: 'currency', get: d => d.laba_bersih },
   'marketing.top': { source: 'marketing', label: 'Performa marketing', kind: 'list', cols: ['Nama', 'Omset', 'Capaian'], get: d => d.top_marketing.map(r => [r.nama, rupiah(r.omset), r.capaian_pct + '%']) },
   'marketing.tren': { source: 'marketing', label: 'Omset per bulan', kind: 'bars', get: d => d.tren_bulanan.map(r => [r.bulan, r.omset]) },
+  'marketing.tren_realisasi': { source: 'marketing', label: 'Realisasi (lunas) per bulan', kind: 'bars', get: d => d.tren_bulanan.map(r => [r.bulan, r.realisasi]) },
+  'marketing.per_cabang': { source: 'marketing', label: 'Omset per cabang', kind: 'list', cols: ['Cabang', 'Omset'], get: d => d.omset_per_cabang.map(r => [r.nama, rupiah(r.omset)]) },
+  'marketing.per_pt': { source: 'marketing', label: 'Omset per PT', kind: 'list', cols: ['PT', 'Omset'], get: d => d.omset_per_pt.map(r => [r.nama, rupiah(r.omset)]) },
+  'marketing.sumber_customer': { source: 'marketing', label: 'Customer direct vs affiliate', kind: 'list', cols: ['Sumber', 'Customer'], get: d => [['Direct', d.customer_direct], ['Affiliate', d.customer_affiliate]] },
+  'marketing.klik': { source: 'marketing', label: 'Klik link affiliate bulan ini', kind: 'number', get: d => d.klik_affiliate },
+  'marketing.aktivitas': { source: 'marketing', label: 'Aktivitas sales bulan ini', kind: 'number', get: d => d.aktivitas },
+  'marketing.fee_dibayar': { source: 'marketing', label: 'Fee sudah dibayar', kind: 'percent', get: d => d.fee_dibayar_pct, sub: d => `${rupiah(d.fee_dibayar)} dari ${rupiah(d.fee_total)}` },
+  'marketing.biaya_disetujui': { source: 'marketing', label: 'Biaya operasional disetujui', kind: 'currency', get: d => d.biaya_disetujui },
+  'marketing.biaya_rincian': { source: 'marketing', label: 'Rincian biaya', kind: 'list', cols: ['Jenis', 'Nilai'], get: d => [['Operasional', rupiah(d.biaya_operasional)], ['Tak terduga', rupiah(d.biaya_tak_terduga)]] },
 
   // quotation: Api\DashboardController@index (admin). Money is rupiah only.
   'quotation.bulan_ini': { source: 'quotation', label: 'Quotation bulan ini', kind: 'number', get: d => d.quotation_bulan_ini, sub: d => 'Nilai ' + rupiah(d.nilai_quotation_bulan_ini) },
@@ -71,7 +80,10 @@ const MOCK = {
     transaksi_per_status: { deal: 14, finish: 22, close: 5, batal: 2 }, customer_baru: 37,
     fee_menunggu: 48_500_000, biaya_menunggu: 12_300_000, laba_bersih: 412_000_000,
     top_marketing: [{ nama: 'Dimas', omset: 520_000_000, capaian_pct: 104 }, { nama: 'Putri', omset: 410_000_000, capaian_pct: 82 }, { nama: 'Yoga', omset: 260_000_000, capaian_pct: 52 }],
-    tren_bulanan: ['Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'].map((bulan, i) => ({ bulan, omset: [1.2, 1.5, 1.1, 1.9, 2.1, 1.84][i] * 1e9 })),
+    customer_direct: 30, customer_affiliate: 7, klik_affiliate: 412, aktivitas: 156, fee_total: 96_000_000, fee_dibayar: 47_500_000, fee_dibayar_pct: 49.5,
+    biaya_disetujui: 31_000_000, biaya_operasional: 38_000_000, biaya_tak_terduga: 5_300_000,
+    omset_per_cabang: [{ nama: 'Surabaya', omset: 980_000_000 }, { nama: 'Jakarta', omset: 860_000_000 }], omset_per_pt: [{ nama: 'PT Contoh', omset: 1_840_000_000 }],
+    tren_bulanan: ['Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'].map((bulan, i) => ({ bulan, omset: [1.2, 1.5, 1.1, 1.9, 2.1, 1.84][i] * 1e9, realisasi: [0.9, 1.2, 0.8, 1.5, 1.7, 1.21][i] * 1e9 })),
   },
 }
 

@@ -33,14 +33,18 @@ Route::get('/portal/summary', function (Request $request) {
         $products = DB::table('products')->select('id', 'hpp', 'overhead')->get()->keyBy('id');
         $hppOverhead = $validTrx->sum(fn ($t) => isset($products[$t->pid]) ? (float) $products[$t->pid]->hpp + (float) $products[$t->pid]->overhead : 0);
 
-        $fees = $month(DB::table('fees'))->select('type', 'status', 'amount')->get();
+        $fees = $month(DB::table('fees'))->select('type', 'status', 'amount', 'paid_amount')->get();
         $isRejected = fn ($s) => in_array(strtolower($s ?? ''), ['ditolak', 'rejected'], true);
         $komisi = $fees->filter(fn ($f) => ! $isRejected($f->status) && strtolower($f->type ?? '') !== 'reimbursement')->sum(fn ($f) => (float) $f->amount);
         $feeMenunggu = $fees->filter(fn ($f) => strtolower($f->status ?? '') === 'menunggu')->sum(fn ($f) => (float) $f->amount);
+        $feeTotal = $fees->filter(fn ($f) => ! $isRejected($f->status))->sum(fn ($f) => (float) $f->amount);
+        // Dibayar = paid_amount bila ada, selain itu amount untuk status dibayar (sama dengan dashboard).
+        $feeDibayar = $fees->sum(fn ($f) => (float) $f->paid_amount > 0 ? (float) $f->paid_amount : (strtolower($f->status ?? '') === 'dibayar' ? (float) $f->amount : 0));
 
         $exp = $month(DB::table('activity_expenses'))->select('status', 'operational_cost', 'unexpected_cost', 'total_cost')->get();
         $cost = fn ($e) => $e->total_cost !== null ? (float) $e->total_cost : (float) $e->operational_cost + (float) $e->unexpected_cost;
         $expApproved = $exp->filter(fn ($e) => in_array(strtolower($e->status ?? ''), ['disetujui', 'approved'], true))->sum($cost);
+        $expValid = $exp->filter(fn ($e) => ! $isRejected($e->status));
         $expPending = $exp->filter(fn ($e) => in_array(strtolower($e->status ?? ''), ['menunggu', 'menunggu_manager', 'menunggu_keuangan', 'menunggu_direktur'], true))->sum($cost);
 
         // Target: personal menang atas global (sama dengan dashboard admin).
@@ -57,6 +61,19 @@ Route::get('/portal/summary', function (Request $request) {
                 'capaian_pct' => ($targetBy[$mid] ?? 0) > 0 ? round($g->sum('val') / $targetBy[$mid] * 100, 1) : 0,
             ])->sortByDesc('omset')->take(5)->values();
 
+        // Omset per cabang dan per PT: lewat cabang profil sales.
+        $sales = DB::table('profiles')->whereIn('id', $validTrx->pluck('mid')->filter()->unique())->select('id', 'branch_id', 'provider_id')->get()->keyBy('id');
+        $branches = DB::table('branches')->select('id', 'name', 'provider_id')->get()->keyBy('id');
+        $providers = DB::table('providers')->pluck('name', 'id');
+        $cabangOf = fn ($mid) => $branches[$sales[$mid]->branch_id ?? ''] ?? null;
+        $group = fn ($key) => $validTrx->groupBy($key)->map(fn ($g, $nama) => ['nama' => $nama, 'omset' => $g->sum('val')])->sortByDesc('omset')->values();
+        $perCabang = $group(fn ($t) => $cabangOf($t->mid)->name ?? 'Tanpa cabang');
+        $perPt = $group(fn ($t) => $providers[$sales[$t->mid]->provider_id ?? ($cabangOf($t->mid)->provider_id ?? '')] ?? 'Tanpa PT');
+
+        $cust = $month(DB::table('customers'))->select('source_type')->get();
+        $linkIds = DB::table('affiliate_links')->pluck('id');
+        $klik = $linkIds->isEmpty() ? 0 : $month(DB::table('affiliate_clicks'))->whereIn('affiliate_link_id', $linkIds)->count();
+
         $tren = [];
         $bulan = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
         for ($i = 5; $i >= 0; $i--) {
@@ -64,6 +81,9 @@ Route::get('/portal/summary', function (Request $request) {
             $tren[] = [
                 'bulan' => $bulan[$m->month - 1],
                 'omset' => (float) DB::table('transactions')->whereIn(DB::raw('LOWER(status)'), $valid)
+                    ->where('created_at', '>=', $m->toDateTimeString())->where('created_at', '<', $m->copy()->addMonth()->toDateTimeString())
+                    ->sum('transaction_value'),
+                'realisasi' => (float) DB::table('transactions')->whereRaw('LOWER(status) = ?', ['finish'])
                     ->where('created_at', '>=', $m->toDateTimeString())->where('created_at', '<', $m->copy()->addMonth()->toDateTimeString())
                     ->sum('transaction_value'),
             ];
@@ -77,12 +97,24 @@ Route::get('/portal/summary', function (Request $request) {
             'target_omset' => $targetOmset,
             'capaian_pct' => $targetOmset > 0 ? round($omset / $targetOmset * 100, 1) : 0,
             'transaksi_per_status' => (object) $trx->countBy('st')->all(),
-            'customer_baru' => $month(DB::table('customers'))->count(),
+            'customer_baru' => $cust->count(),
+            'customer_direct' => $cust->where('source_type', 'direct')->count(),
+            'customer_affiliate' => $cust->where('source_type', 'affiliate')->count(),
+            'klik_affiliate' => $klik,
+            'aktivitas' => $month(DB::table('activities'))->count(),
+            'fee_total' => $feeTotal,
+            'fee_dibayar' => $feeDibayar,
+            'fee_dibayar_pct' => $feeTotal > 0 ? round($feeDibayar / $feeTotal * 100, 1) : 0,
             'fee_menunggu' => $feeMenunggu,
             'biaya_menunggu' => $expPending,
+            'biaya_disetujui' => $expApproved,
+            'biaya_operasional' => $expValid->sum(fn ($e) => (float) $e->operational_cost),
+            'biaya_tak_terduga' => $expValid->sum(fn ($e) => (float) $e->unexpected_cost),
             // Tanpa max(0): periode rugi tampil negatif, sama dengan dashboard admin.
             'laba_bersih' => $omset - $hppOverhead - $komisi - $expApproved,
             'top_marketing' => $top,
+            'omset_per_cabang' => $perCabang,
+            'omset_per_pt' => $perPt,
             'tren_bulanan' => $tren,
         ]);
     } catch (\Throwable $e) {
