@@ -1,19 +1,23 @@
 ﻿# Pasang endpoint ringkasan portal di VPS E-Presensi
 
-Isi paket: src/index.js (backend E-Presensi + route GET /api/portal/summary). File lain tidak berubah.
+Isi paket:
+- src/portal.js  : endpoint GET /api/portal/summary (file baru)
+- src/index.js   : backend E-Presensi + 1 baris yang memanggil portal.js
 
-1. Backup dulu file lama di VPS:
-   cp src/index.js src/index.js.bak
-2. Timpa src/index.js dengan file di paket ini.
-3. Buat token:
-   openssl rand -hex 32
-   Tambahkan ke .env backend:  PORTAL_TOKEN=<hasil di atas>
-   (minimal 32 karakter; tanpa PORTAL_TOKEN endpoint selalu menolak 401)
-4. Restart:
-   pm2 restart all     (atau nama proses epresensi, cek: pm2 list)
-5. Tes:
-   curl -H "X-Portal-Token: <token>" https://<domain-api>/api/portal/summary
-   Tanpa header harus 401.
+1. Masuk folder backend (cek: pm2 describe epresensi-api, baris "exec cwd"), biasanya /var/www/epresensi-api
+2. Backup:  cp src/index.js src/index.js.bak
+3. Salin src/portal.js dan src/index.js dari paket ini ke folder src/
+4. Tambahkan baris token di paling bawah .env (isi dari file PORTAL_TOKEN-presensi.txt):
+   PORTAL_TOKEN=<token>
+5. pm2 restart epresensi-api
+6. Tes:
+   curl -H "X-Portal-Token: <token>" https://<domain-api>/api/portal/summary   -> keluar angka
+   tanpa header -> 401
 
-Kalau error: kembalikan backup (cp src/index.js.bak src/index.js) lalu pm2 restart.
-Simpan token, nanti dipakai backend portal SKMI Group. Jangan dikirim lewat chat publik.
+Rollback: cp src/index.js.bak src/index.js && pm2 restart epresensi-api
+
+PENTING untuk update presensi berikutnya:
+- Jangan hapus src/portal.js.
+- index.js versi baru harus tetap punya baris ini (sebelum error handler):
+  require('./portal').register(app, pool, { todayWIB, addDays, wibNowNaive });
+- Cek cepat setelah update: grep -n "require('./portal')" src/index.js
