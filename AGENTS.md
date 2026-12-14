@@ -15,12 +15,12 @@ Show real data from all 3 ecosystems on the portal dashboard:
 | Ecosystem | Source repo (local, not in this repo) | Hosting | State |
 |---|---|---|---|
 | E-Presensi | `D:\Magang\absen\epresensi\server` (Express + MySQL) | VPS, PM2 | `GET /api/portal/summary` written and tested locally; deploy pack in `deploy/` |
-| Sistem Marketing | `D:\Magang\sistem-marketing\backend` (Laravel) | cPanel | contract defined, endpoint TODO |
+| Sistem Marketing | `D:\Magang\sistem-marketing\backend` (Laravel) | cPanel | `routes/portal.php` written, tested locally (401/200, local DB empty so numbers unverified); deploy pack in `deploy/` |
 | Quotation | unknown, lives inside the marketing ecosystem | cPanel | find source, define contract, endpoint TODO |
 | Portal backend | not created; planned `backend/` (Laravel) | cPanel | TODO |
 
 Next tasks in order:
-1. Marketing endpoint: add `GET /api/portal/summary` to the Laravel app. Reuse the math in `app/Http/Controllers/Api/DashboardController.php@admin` with admin scope, current month. Output must match `docs/kontrak-endpoint.md`.
+1. Deploy both packs in `deploy/` and verify the numbers against each app's own admin dashboard with real data.
 2. Quotation: ask the user where it is. Then add metrics (e.g. quotations this month, value, waiting, won/lost) to the contract and an endpoint.
 3. Portal backend (Laravel, `backend/`): real login (hashed passwords), per-account layouts in MySQL instead of localStorage, proxy that calls each endpoint with its token, cache 5 minutes, filter by division.
 4. Frontend: replace `loadSummary()` in `frontend/src/connectors.js` with a fetch to the portal backend; show loading and error states.
@@ -32,7 +32,7 @@ Next tasks in order:
 - Do not modify the other apps' repos beyond adding the summary route unless the user asks. Develop and test locally first; never edit production servers directly. Ship as an upload pack in `deploy/` with a `CARA-PASANG.txt` (backup, replace, env, restart, curl test, rollback).
 - Counting rules must match the source app's own dashboard, not be reinvented. Presensi: `src/utils/dayCount.ts` (present beats leave, `[TELAT]`/`[LEMBUR]` are not leave, rejected ignored, late = clock-in after office `late_deadline`, default 10:00). Marketing: omset = deal/finish/close, realisasi = finish only, laba = omset - HPP - overhead - komisi - approved expenses.
 - Access per division lives in `SOURCE_ACCESS` (`frontend/src/connectors.js`): presensi -> HRD GA, marketing -> Finance, admin sees all. The backend must enforce the same, not only the UI.
-- Survive app updates: in each app the endpoint lives in its own file (presensi: `server/src/portal.js`, wired by one `require('./portal').register(...)` line in `index.js`). Any update pack for those apps must keep that file and line. The portal backend must keep the last good payload and show it with its `updated_at` plus a "data lama" note when an endpoint fails or returns an unexpected shape; one broken source must never break the page.
+- Survive app updates: in each app the endpoint lives in its own file (presensi: `server/src/portal.js` + one `require` line in `index.js`; marketing: `routes/portal.php` + one `require` line at the end of `routes/api.php` + `services.portal.token` in `config/services.php`, read via config() so `config:cache` works). Any update pack for those apps must keep that file and line. The portal backend must keep the last good payload and show it with its `updated_at` plus a "data lama" note when an endpoint fails or returns an unexpected shape; one broken source must never break the page.
 - Never commit `D:\Magang\absen\epresensi\cpanel\mailbox-credentials.txt` or any `.env`.
 
 ## Frontend facts

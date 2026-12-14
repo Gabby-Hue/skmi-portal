@@ -1,0 +1,29 @@
+﻿# Pasang endpoint ringkasan portal di Sistem Marketing (Laravel, cPanel)
+
+Isi paket: routes/portal.php (file baru). File lain cukup ditambah baris, tidak ditimpa.
+
+Lewat cPanel > File Manager, folder backend Laravel sistem marketing (yang berisi artisan, routes/, config/):
+
+1. Upload routes/portal.php ke folder routes/
+2. Edit routes/api.php, tambahkan di baris PALING BAWAH:
+   // Endpoint portal SKMI Group (GET /api/portal/summary). JANGAN dihapus saat update.
+   require __DIR__.'/portal.php';
+3. Edit config/services.php, tambahkan di dalam "return [" (misalnya tepat sebelum 'postmark' => [):
+   'portal' => [
+       'token' => env('PORTAL_TOKEN'),
+   ],
+4. Edit .env, tambahkan di paling bawah (isi dari PORTAL_TOKEN-marketing.txt):
+   PORTAL_TOKEN=<token>
+5. Bersihkan cache config & route. Lewat Terminal cPanel:
+   php artisan config:clear && php artisan route:clear
+   (kalau server biasa memakai cache: php artisan config:cache && php artisan route:cache)
+6. Tes:
+   curl -H "X-Portal-Token: <token>" https://marketing.cakralab.my.id/api/portal/summary  -> keluar angka
+   tanpa header -> 401
+
+Rollback: hapus baris require di routes/api.php, lalu php artisan route:clear.
+
+PENTING untuk update marketing berikutnya:
+- Jangan hapus routes/portal.php.
+- routes/api.php versi baru harus tetap punya baris require __DIR__.'/portal.php';
+- config/services.php harus tetap punya kunci 'portal'.

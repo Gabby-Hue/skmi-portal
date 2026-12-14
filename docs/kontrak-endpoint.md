@@ -33,7 +33,7 @@ Hitungan di endpoint harus memakai aturan yang sama: hadir (luring/daring, bukan
 
 ## Sistem Marketing (Laravel)
 
-Sumber hitungan: `DashboardController@admin` dengan scope admin (semua PT dan cabang), periode bulan berjalan.
+Lokasi: `routes/portal.php`. Token dibaca dari `config('services.portal.token')`. Sumber hitungan: `DashboardController@admin` dengan scope admin (semua PT dan cabang), periode bulan berjalan.
 Definisi sama dengan dashboard: omset = transaksi deal/finish/close, realisasi = finish saja, laba bersih = omset - HPP - overhead - komisi - biaya disetujui.
 
 ```json
