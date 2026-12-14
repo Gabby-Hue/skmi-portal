@@ -1,6 +1,7 @@
 import { execSync, spawn } from 'node:child_process'
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { unlockWithPassphrase } from './env-vault.mjs'
 
 const root = process.cwd()
 const backend = join(root, 'backend')
@@ -27,7 +28,21 @@ if (!existsSync(envFile)) {
 }
 
 // 2. Database ready (auto-create SQLite file when DB_CONNECTION=sqlite) + migrate & seed
-const envText = readFileSync(envFile, 'utf8')
+let envText = readFileSync(envFile, 'utf8')
+const vaultFile = join(backend, '.env.vault')
+if (existsSync(vaultFile)) {
+  if (process.env.PORTAL_VAULT_KEY) {
+    try {
+      const keys = unlockWithPassphrase(process.env.PORTAL_VAULT_KEY)
+      console.log(`[setup] Vault terbuka otomatis (${keys.length} kunci).`)
+      envText = readFileSync(envFile, 'utf8')
+    } catch (e) {
+      console.warn('[warn] PORTAL_VAULT_KEY gagal membuka vault:', e.message)
+    }
+  } else if (/^MARKETING_PORTAL_TOKEN=\s*$/m.test(envText)) {
+    console.log('[info] Token tim tersedia di backend/.env.vault. Jalankan "npm run env:unlock" bila ingin data live.')
+  }
+}
 if (/^DB_CONNECTION=sqlite/m.test(envText)) {
   const dbDir = join(backend, 'database')
   mkdirSync(dbDir, { recursive: true })

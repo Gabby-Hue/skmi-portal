@@ -41,6 +41,12 @@ Skrip otomatis menginstal dependency yang belum ada, membuat `.env` + SQLite dat
 
 Akun demo: `admin/admin`, `hrd/hrd`, `finance/finance`, `finance2/finance2`, `finance3/finance3`, `ops/ops`.
 
+### Sinkronkan token tim via Git (aman untuk repo publik)
+
+Token tidak boleh masuk ke Git dalam bentuk teks biasa. Untuk membagikan token antar laptop lewat Git:
+1. Pemegang token menjalankan `npm run env:lock` lalu masukkan **passphrase tim** (dikirim ke rekan lewat chat pribadi, jangan ke Git). Ini membuat `backend/.env.vault` yang terenkripsi AES-256-GCM dan aman di-commit/push.
+2. Rekan setelah `git pull` cukup jalankan `npm run env:unlock` dan ketik passphrase tim untuk mengisi token ke `backend/.env` lokalnya.
+
 ## Dokumen terkait
 
 - `docs/kontrak-endpoint.md`: kontrak JSON dan aturan keamanan endpoint.
