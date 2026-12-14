@@ -3,10 +3,11 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
-use App\Support\JsonStore;
+use App\Models\PortalSpace;
+use App\Models\User;
 use App\Support\Repo;
+use App\Support\Store;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Hash;
 use Illuminate\Validation\Rule;
 
 /** Pengguna, divisi, dan akses data per divisi (khusus admin). */
@@ -17,7 +18,7 @@ class UserController extends Controller
         $st = Repo::settings();
 
         return [
-            'users' => array_map([Repo::class, 'publicUser'], Repo::users()),
+            'users' => User::orderBy('id')->get()->map(fn (User $u) => $u->toPortalArray())->values(),
             'divisions' => $st['divisions'],
             'access' => (object) $st['access'],
         ];
@@ -27,61 +28,54 @@ class UserController extends Controller
     {
         $d = $request->validate([
             'name' => ['required', 'string', 'max:80'],
-            'username' => ['required', 'string', 'min:3', 'max:40', 'regex:/^[a-z0-9._-]+$/'],
+            'username' => ['required', 'string', 'min:3', 'max:40', 'regex:/^[a-z0-9._-]+$/', Rule::unique('users', 'username')],
             'password' => ['required', 'string', 'min:6', 'max:200'],
             'division' => ['required', Rule::in(Repo::settings()['divisions'])],
             'admin' => ['nullable', 'boolean'],
-        ], ['username.regex' => 'Username hanya huruf kecil, angka, titik, strip.']);
-        abort_if(Repo::findUserByUsername($d['username']), 422, 'Username sudah dipakai.');
+        ], ['username.regex' => 'Username hanya huruf kecil, angka, titik, strip.', 'username.unique' => 'Username sudah dipakai.']);
 
-        $user = JsonStore::update('users', function ($users) use ($d) {
-            $u = ['id' => Repo::newId('u'), 'name' => trim($d['name']), 'username' => $d['username'], 'password' => Hash::make($d['password']), 'division' => $d['division'], 'admin' => (bool) ($d['admin'] ?? false)];
-            $users[] = $u;
+        $user = User::create([
+            'name' => trim($d['name']), 'username' => $d['username'], 'email' => $d['username'].'@skmi.local',
+            'division' => $d['division'], 'is_admin' => (bool) ($d['admin'] ?? false), 'password' => $d['password'],
+        ]);
+        PortalSpace::create(['user_id' => $user->id, 'menus' => []]);
 
-            return [$users, $u];
-        });
-
-        return response()->json(['user' => Repo::publicUser($user)], 201);
+        return response()->json(['user' => $user->toPortalArray()], 201);
     }
 
     public function update(Request $request, string $id)
     {
         $me = $request->attributes->get('portal_user');
+        $user = User::find($id);
+        abort_if(! $user, 404, 'Pengguna tidak ditemukan.');
         $d = $request->validate([
             'name' => ['sometimes', 'string', 'max:80'],
             'division' => ['sometimes', Rule::in(array_merge(Repo::settings()['divisions'], ['Semua divisi']))],
             'admin' => ['sometimes', 'boolean'],
             'password' => ['sometimes', 'string', 'min:6', 'max:200'],
         ]);
-        abort_if($id === $me['id'] && array_key_exists('admin', $d) && ! $d['admin'], 422, 'Tidak bisa mencabut admin akun sendiri.');
+        abort_if($user->id === $me->id && array_key_exists('admin', $d) && ! $d['admin'], 422, 'Tidak bisa mencabut admin akun sendiri.');
 
-        $user = JsonStore::update('users', function ($users) use ($id, $d) {
-            foreach ($users as &$u) {
-                if ($u['id'] !== $id) continue;
-                if (isset($d['name'])) $u['name'] = trim($d['name']);
-                if (isset($d['division'])) $u['division'] = $d['division'];
-                if (array_key_exists('admin', $d)) $u['admin'] = $d['admin'];
-                if (isset($d['password'])) $u['password'] = Hash::make($d['password']);
+        if (isset($d['name'])) $user->name = trim($d['name']);
+        if (isset($d['division'])) $user->division = $d['division'];
+        if (array_key_exists('admin', $d)) $user->is_admin = $d['admin'];
+        if (isset($d['password'])) {
+            $user->password = $d['password'];
+            // Ganti password: sesi lain akun itu ikut keluar (sesi admin yang sedang mengubah tetap).
+            $keep = $user->id === $me->id ? $request->attributes->get('portal_token')?->id : null;
+            $user->portalTokens()->when($keep, fn ($q) => $q->where('id', '!=', $keep))->delete();
+        }
+        $user->save();
 
-                return [$users, $u];
-            }
-
-            return [$users, null];
-        });
-        abort_if(! $user, 404, 'Pengguna tidak ditemukan.');
-
-        return ['user' => Repo::publicUser($user)];
+        return ['user' => $user->toPortalArray()];
     }
 
     public function destroy(Request $request, string $id)
     {
-        abort_if($id === $request->attributes->get('portal_user')['id'], 422, 'Tidak bisa menghapus akun sendiri.');
-        $found = JsonStore::update('users', function ($users) use ($id) {
-            $left = array_values(array_filter($users, fn ($u) => $u['id'] !== $id));
-
-            return [$left, count($left) !== count($users)];
-        });
-        abort_if(! $found, 404, 'Pengguna tidak ditemukan.');
+        $user = User::find($id);
+        abort_if(! $user, 404, 'Pengguna tidak ditemukan.');
+        abort_if($user->id === $request->attributes->get('portal_user')->id, 422, 'Tidak bisa menghapus akun sendiri.');
+        $user->delete(); // token dan susunan menu ikut terhapus (cascade)
 
         return ['ok' => true];
     }
@@ -97,7 +91,7 @@ class UserController extends Controller
             'access.*' => ['array'],
         ]);
         $divs = array_values(array_unique(array_map('trim', $d['divisions'])));
-        $inUse = array_unique(array_column(array_filter(Repo::users(), fn ($u) => ! ($u['admin'] ?? false)), 'division'));
+        $inUse = User::where('is_admin', false)->distinct()->pluck('division')->all();
         $missing = array_diff($inUse, $divs);
         abort_if($missing, 422, 'Divisi masih dipakai pengguna: '.implode(', ', $missing));
 
@@ -106,7 +100,7 @@ class UserController extends Controller
             if (in_array($src, $ids, true)) $access[$src] = array_values(array_intersect($divs, (array) $list));
         }
 
-        $st = JsonStore::update('settings', fn ($old) => [$n = ['divisions' => $divs, 'access' => $access], $n]);
+        $st = Store::update('settings', fn ($old) => [$n = ['divisions' => $divs, 'access' => $access], $n]);
 
         return ['divisions' => $st['divisions'], 'access' => (object) $st['access']];
     }

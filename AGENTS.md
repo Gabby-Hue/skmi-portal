@@ -17,12 +17,12 @@ Show real data from all 3 ecosystems on the portal dashboard:
 | E-Presensi | `D:\Magang\absen\epresensi\server` (Express + MySQL) | VPS, PM2, API `https://api-epresensi.cakralab.my.id` | LIVE since 2026-12-14 (`src/portal.js`) |
 | Sistem Marketing | Laravel; local copy `D:\Magang\sistem-marketing\backend` (server copy is not a git repo) | cPanel, API `https://api-marketing.cakralab.my.id` | LIVE since 2026-12-14 (`routes/portal.php`) |
 | Quotation | Laravel, repo `sistem-quotation` (deployed by git pull + config/route cache) | cPanel, API `https://api-sistemquotation.cakralab.my.id` | Installed on server 2026-12-14 (`routes/portal.php`), but that API subdomain has no public DNS record, so it is unreachable from outside. Commit `routes/portal.php` + the require line to the quotation repo, else a git-pull deploy may conflict |
-| Portal backend | `backend/` (Laravel 12, no DB: JSON in `storage/app/portal`) | cPanel | Built locally: login (hashed), users, divisions, access per division, sources, proxy + cache + last-good. Built-in sources (presensi, marketing, quotation) come from `backend/.env` (`<APP>_URL`, `<APP>_TOKEN`); extra sources (Google Sheets, CSV, JSON API) are added on the Sumber data page. Menu layouts still in localStorage. |
+| Portal backend | `backend/` (Laravel 13; SQLite locally, MySQL on cPanel) | cPanel | Built locally (branches radit + stya merged): login (hashed, `portal_tokens`), per-account menu layouts (`portal_spaces`), users, divisions and access per division, sources, proxy with 5 min cache + last good payload. Built-in sources (presensi, marketing, quotation) come from `backend/.env` (`<APP>_URL`, `<APP>_TOKEN`); extra sources (Google Sheets, CSV, JSON API) are added on the Sumber data page and stored in `portal_settings`. Tests: `php artisan test`. |
 
 Next tasks in order:
 1. Fill `PRESENSI_TOKEN` and `MARKETING_TOKEN` in `backend/.env` (both endpoints are live) and verify the numbers against each app's own admin dashboard.
 2. Quotation: get DNS for the quotation API subdomain fixed, then set QUOTATION_URL/TOKEN in `backend/.env`.
-3. Portal backend: deploy `backend/` to cPanel. Remaining: per-account menu layouts on the server instead of localStorage.
+3. Portal backend: deploy `backend/` to cPanel (see `backend/README.md`).
 4. E-Presensi: `portal.js` now also counts multi-day leave (start_date..end_date); redeploy it.
 
 ## Hard rules
@@ -39,11 +39,12 @@ Next tasks in order:
 
 - React 19 + Vite, `react-grid-layout` 2.4 (v2 API: `gridConfig`, `dragConfig`, `resizeConfig`, `verticalCompactor`, `useContainerWidth`).
 - 24-column grid (`COLS` in `graphics.jsx`), vertical compaction, no empty space. Phone keeps the laptop layout (scaled gutters), never stack to one column; user rejected that.
-- Login via the portal backend (token in localStorage `skmi-portal-token`). Menu layouts still in localStorage key `skmi-portal-v1` (`spaces`, keyed by user id; seed in `seed.js`). Demo accounts are created by `backend/app/Support/DefaultData.php` with the same ids.
+- Login via the portal backend (token in localStorage `skmi-portal-token`). Menu layouts are loaded from `GET /api/spaces` and saved with `PUT /api/spaces` (debounced 400 ms); admin reads other accounts read-only via `/api/spaces/{id}`. Demo accounts and their menus come from `backend/database/seeders/PortalSeeder.php`. Menus and sub menus can have an icon (`icon`, names from `ICON_NAMES` in `graphics.jsx`).
 - Live data: the browser calls `/api/sources/<id>/data?periode=` on the portal backend (`frontend/src/api.js`; dev proxy in `vite.config.js` to 127.0.0.1:8010). The backend calls `<APP>_URL/api/portal/summary` with `X-Portal-Token` from `backend/.env`, caches per source, and keeps the last good payload. Card footer shows live, `data contoh` (no URL/token set), `data lama` (source down), or an error. Marketing API base is `https://api-marketing.cakralab.my.id` (not `marketing.`, that is the SPA).
 - Adding a data source field: (1) add it to that app's `routes/portal.php` / `src/portal.js` and deploy, (2) add it to the contract, (3) add one entry in `BUILTIN` (`connectors.js`). Extra sources get metrics automatically (`metricsFor()`). The card picker is two steps: source, then data (plus period for marketing).
 - Metric catalog `BUILTIN` in `connectors.js`: `kind` is number | currency | percent | ratio | list | bars.
-- Files: `App.jsx` (app, canvas, blocks, inspector, dialogs), `Settings.jsx` (Kelola menu; admin: Sumber data, Pengguna & akses), `api.js` (backend calls), `graphics.jsx` (icons, swatches, templates, row layouts), `seed.js`, `connectors.js`, `index.css`.
+- Run everything: `npm start` in the repo root (or `mulai.bat`): backend on 8010, frontend on 5181. Backend needs PHP 8.3+; set `PHP_BIN` if `php` on PATH is older.
+- Files: `App.jsx` (app, canvas, blocks, inspector, dialogs, icons), `Settings.jsx` (Kelola menu; admin: Sumber data, Pengguna & akses), `api.js` (backend calls), `graphics.jsx` (icons, swatches, templates, row layouts), `seed.js`, `connectors.js`, `index.css`.
 
 ## Design rules (user preferences)
 
@@ -53,7 +54,7 @@ Next tasks in order:
 
 ## Verify
 
-`cd frontend && npm run build` must pass. Check UI changes in a real browser at desktop and phone width. For endpoints, curl with and without the token (expect 401 without).
+`cd frontend && npm run build` and `cd backend && php artisan test` must pass. Check UI changes in a real browser at desktop and phone width. For endpoints, curl with and without the token (expect 401 without).
 
 ## Docs
 

@@ -22,18 +22,21 @@ export async function api(path, { method = 'GET', body } = {}) {
     if (res.status === 401 && path !== '/login') { setToken(null); dispatchEvent(new Event('portal:logout')) }
     if (res.status === 429) throw Object.assign(new Error(path === '/login' ? 'Terlalu banyak percobaan masuk. Tunggu 1 menit lalu coba lagi.' : 'Terlalu banyak permintaan. Tunggu sebentar lalu coba lagi.'), { status: 429 })
     const first = json.errors && Object.values(json.errors)[0]?.[0]
-    throw Object.assign(new Error(first || json.message || 'Terjadi kesalahan (' + res.status + ').'), { status: res.status })
+    throw Object.assign(new Error(first || json.error || json.message || 'Terjadi kesalahan (' + res.status + ').'), { status: res.status })
   }
   return json
 }
 
 // Data sumber disimpan sebentar di browser supaya banyak blok dari sumber yang sama cukup satu panggilan.
 const cache = new Map()
-export function sourceData(id, periode) {
+export function sourceData(id, periode, refresh = false) {
   const key = id + (periode ? '?' + periode : '')
   const hit = cache.get(key)
-  if (hit && Date.now() - hit.at < 60_000) return hit.p
-  const p = api(`/sources/${encodeURIComponent(id)}/data` + (periode ? '?periode=' + encodeURIComponent(periode) : ''))
+  if (!refresh && hit && Date.now() - hit.at < 60_000) return hit.p
+  const q = new URLSearchParams()
+  if (periode) q.set('periode', periode)
+  if (refresh) q.set('refresh', '1')
+  const p = api(`/sources/${encodeURIComponent(id)}/data` + (q.size ? '?' + q : ''))
   cache.set(key, { p, at: Date.now() })
   p.catch(() => cache.delete(key))
   return p

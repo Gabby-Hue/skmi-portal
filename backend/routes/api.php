@@ -2,17 +2,34 @@
 
 use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\SourceController;
+use App\Http\Controllers\Api\SpaceController;
 use App\Http\Controllers\Api\UserController;
 use App\Http\Middleware\AdminOnly;
-use App\Http\Middleware\TokenAuth;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Route;
 
-Route::post('/login', [AuthController::class, 'login'])->middleware('throttle:10,1');
+Route::get('/health', function () {
+    try {
+        DB::connection()->getPdo();
 
-Route::middleware(TokenAuth::class)->group(function () {
-    Route::get('/me', [AuthController::class, 'me']);
+        return response()->json(['ok' => true, 'db' => true, 'time' => now('Asia/Jakarta')->toIso8601String()]);
+    } catch (\Throwable $e) {
+        return response()->json(['ok' => false, 'db' => false], 500);
+    }
+});
+
+Route::post('/login', [AuthController::class, 'login'])->middleware('throttle:20,1');
+
+Route::middleware('portal.auth')->group(function () {
     Route::post('/logout', [AuthController::class, 'logout']);
+    Route::get('/me', [AuthController::class, 'me']);
     Route::get('/meta', [AuthController::class, 'meta']);
+
+    // Susunan menu per akun. Admin boleh membaca milik akun lain (baca saja).
+    Route::get('/spaces/{userId?}', [SpaceController::class, 'show'])->whereNumber('userId');
+    Route::put('/spaces', [SpaceController::class, 'update']);
+
+    // Data satu sumber untuk blok Data aplikasi; akses divisi dicek di backend. ?periode= dan ?refresh=1.
     Route::get('/sources/{id}/data', [SourceController::class, 'data'])->middleware('throttle:120,1');
 
     Route::middleware(AdminOnly::class)->group(function () {

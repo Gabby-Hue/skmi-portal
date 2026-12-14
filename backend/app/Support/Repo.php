@@ -2,13 +2,13 @@
 
 namespace App\Support;
 
+use App\Models\User;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Str;
 use Throwable;
 
 class Repo
 {
-    public static function users(): array { return JsonStore::read('users'); }
     /** Sumber bawaan (dari config/.env) lalu sumber tambahan (dari halaman Sumber data). */
     public static function sources(): array
     {
@@ -20,30 +20,17 @@ class Repo
                 'id' => $id, 'name' => $b['name'], 'type' => 'skmi', 'builtin' => true, 'enabled' => true,
                 // Tanpa URL atau token: data contoh.
                 'url' => $base !== '' && $token !== '' ? $base.'/api/portal/summary' : '',
-                'token_plain' => $token, 'headers' => [], 'data_path' => null, 'refresh_minutes' => 5,
+                'token_plain' => $token, 'headers' => [], 'data_path' => null, 'refresh_minutes' => max(1, intdiv(config('portal.cache_ttl'), 60)),
                 'note' => $b['note'], 'pack' => $b['pack'], 'env' => $b['env'], 'periods' => $b['periods'],
             ];
         }
         $ids = array_column($builtin, 'id');
-        $extra = array_values(array_filter(JsonStore::read('sources'), fn ($s) => ! in_array($s['id'], $ids, true)));
+        $extra = array_values(array_filter(Store::read('sources'), fn ($s) => ! in_array($s['id'], $ids, true)));
 
         return array_merge($builtin, $extra);
     }
 
-    public static function storedSources(): array { return JsonStore::read('sources'); }
-    public static function settings(): array { return JsonStore::read('settings') + ['divisions' => [], 'access' => []]; }
-
-    public static function findUser(string $id): ?array
-    {
-        foreach (self::users() as $u) if ($u['id'] === $id) return $u;
-        return null;
-    }
-
-    public static function findUserByUsername(string $username): ?array
-    {
-        foreach (self::users() as $u) if (strcasecmp($u['username'], $username) === 0) return $u;
-        return null;
-    }
+    public static function settings(): array { return Store::read('settings') + ['divisions' => [], 'access' => []]; }
 
     public static function findSource(string $id): ?array
     {
@@ -51,17 +38,12 @@ class Repo
         return null;
     }
 
-    public static function publicUser(array $u): array
-    {
-        return ['id' => $u['id'], 'name' => $u['name'], 'username' => $u['username'], 'division' => $u['division'], 'admin' => (bool) ($u['admin'] ?? false)];
-    }
-
     /** Aturan akses: admin melihat semua; selain itu divisi harus dicentang untuk sumber itu. */
-    public static function canSee(array $user, array $source): bool
+    public static function canSee(User $user, array $source): bool
     {
-        if (! ($source['enabled'] ?? true)) return (bool) ($user['admin'] ?? false);
-        if ($user['admin'] ?? false) return true;
-        return in_array($user['division'], self::settings()['access'][$source['id']] ?? [], true);
+        if ($user->is_admin) return true;
+        if (! ($source['enabled'] ?? true)) return false;
+        return in_array($user->division, self::settings()['access'][$source['id']] ?? [], true);
     }
 
     /** "summary" untuk endpoint ringkasan SKMI, "rows" untuk tabel (sheet, CSV, API). */

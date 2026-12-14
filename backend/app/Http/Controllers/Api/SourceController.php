@@ -4,7 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Services\SourceFetcher;
-use App\Support\JsonStore;
+use App\Support\Store;
 use App\Support\Repo;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
@@ -18,10 +18,10 @@ class SourceController extends Controller
         $me = $request->attributes->get('portal_user');
         $source = Repo::findSource($id);
         if (! $source || ! Repo::canSee($me, $source)) {
-            return response()->json(['message' => 'Anda tidak punya akses ke sumber ini.'], 403);
+            return response()->json(['error' => 'Anda tidak punya akses ke sumber ini.'], 403);
         }
         if (! ($source['enabled'] ?? true)) {
-            return response()->json(['message' => 'Sumber data sedang nonaktif.'], 409);
+            return response()->json(['error' => 'Sumber data sedang nonaktif.'], 409);
         }
 
         // Periode hanya untuk sumber yang mendukungnya (marketing: semua | tahun | bulan).
@@ -30,9 +30,10 @@ class SourceController extends Controller
         $periode = $periods ? (in_array($periode, $periods, true) ? $periode : $periods[0]) : null;
 
         try {
-            $res = $fetcher->rows($source, false, $periode);
+            // ?refresh=1 (tombol Segarkan): ambil ulang dari sumber, lewati cache.
+            $res = $fetcher->rows($source, $request->boolean('refresh'), $periode);
         } catch (Throwable $e) {
-            return response()->json(['message' => $e->getMessage()], 502);
+            return response()->json(['error' => $e->getMessage()], 502);
         }
 
         return ['source' => Repo::publicSource($source, false), 'periode' => $periode] + self::limit($res, 500);
@@ -48,7 +49,7 @@ class SourceController extends Controller
     public function store(Request $request)
     {
         $data = $this->validated($request);
-        $source = JsonStore::update('sources', function (array $sources) use ($data) {
+        $source = Store::update('sources', function (array $sources) use ($data) {
             $s = ['id' => Repo::newId('src'), 'builtin' => false] + $data;
             $sources[] = $s;
 
@@ -65,7 +66,7 @@ class SourceController extends Controller
         abort_if($old['builtin'] ?? false, 422, 'Sumber bawaan diatur dari .env backend ('.($old['env'] ?? '').').');
         $data = $this->validated($request, $old);
 
-        $source = JsonStore::update('sources', function (array $sources) use ($id, $data) {
+        $source = Store::update('sources', function (array $sources) use ($id, $data) {
             foreach ($sources as &$s) {
                 if ($s['id'] === $id) {
                     $s = array_merge($s, $data);
@@ -87,8 +88,8 @@ class SourceController extends Controller
         abort_if(! $s, 404, 'Sumber data tidak ditemukan.');
         abort_if($s['builtin'] ?? false, 422, 'Sumber bawaan diatur dari kode, tidak bisa dihapus dari sini.');
 
-        JsonStore::update('sources', fn ($all) => [array_values(array_filter($all, fn ($x) => $x['id'] !== $id)), true]);
-        JsonStore::update('settings', function ($st) use ($id) {
+        Store::update('sources', fn ($all) => [array_values(array_filter($all, fn ($x) => $x['id'] !== $id)), true]);
+        Store::update('settings', function ($st) use ($id) {
             unset($st['access'][$id]);
 
             return [$st, true];
@@ -107,7 +108,7 @@ class SourceController extends Controller
         try {
             $res = $fetcher->fetch($data);
         } catch (Throwable $e) {
-            return response()->json(['message' => $e->getMessage()], 422);
+            return response()->json(['error' => $e->getMessage()], 422);
         }
 
         return self::limit($res, 5) + ['total_rows' => count($res['rows'])];
@@ -120,7 +121,7 @@ class SourceController extends Controller
         try {
             $res = $fetcher->rows($source, true);
         } catch (Throwable $e) {
-            return response()->json(['message' => $e->getMessage()], 422);
+            return response()->json(['error' => $e->getMessage()], 422);
         }
 
         return ['fetched_at' => $res['fetched_at'], 'sample' => $res['sample'] ?? false, 'total_rows' => count($res['rows'])];

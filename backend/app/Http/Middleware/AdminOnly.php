@@ -10,8 +10,8 @@ class AdminOnly
 {
     public function handle(Request $request, Closure $next): Response
     {
-        if (! ($request->attributes->get('portal_user')['admin'] ?? false)) {
-            return response()->json(['message' => 'Khusus admin.'], 403);
+        if (! $request->attributes->get('portal_user')?->is_admin) {
+            return response()->json(['error' => 'Khusus admin.'], 403);
         }
 
         return $next($request);

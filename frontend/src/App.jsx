@@ -1,7 +1,6 @@
-import { Component, createContext, useCallback, useContext, useEffect, useState } from 'react'
+import { Component, createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
 import GridLayout, { useContainerWidth, verticalCompactor } from 'react-grid-layout'
 import 'react-grid-layout/css/styles.css'
-import { SEED } from './seed'
 import { PERIODS, evalMetric, fmt, metricsFor, rupiah, sourceOf } from './connectors'
 import { api, clearSourceCache, getToken, setToken, sourceData } from './api'
 import { SYS_PAGES, MenuManager, SourcesPage, UsersPage } from './Settings'
@@ -12,13 +11,9 @@ const UserCtx = createContext(null)
 const MetaCtx = createContext({ sources: [] })
 import { COLS, SWATCHES, ICON_NAMES, Icon, TEMPLATES, LAYOUTS } from './graphics'
 
-// Login, pengguna, akses, dan sumber data ada di backend portal (backend/).
-// shortcut: susunan menu dan kanvas per akun masih di localStorage; pindah ke backend berikutnya.
-const KEY = 'skmi-portal-v1'
+// Login, pengguna, akses, sumber data, dan susunan menu per akun ada di backend portal (backend/).
 const uid = () => Math.random().toString(36).slice(2, 9)
 const today = () => new Date().toISOString().slice(0, 10)
-
-const load = () => { try { const d = JSON.parse(localStorage.getItem(KEY)); return d?.spaces ? { spaces: d.spaces } : { spaces: SEED.spaces } } catch { return { spaces: SEED.spaces } } }
 
 // Status words get a colour chip; colour carries a real state only (PCM DESIGN.md).
 const STATUS = { Aktif: 'ok', Lunas: 'ok', Selesai: 'ok', Perpanjang: 'warn', Pending: 'warn', Interview: 'warn', 'Tes teknis': 'warn', Kedaluwarsa: 'bad', Telat: 'bad' }
@@ -53,7 +48,13 @@ export const freeSpot = (blocks, w, h) => {
 console.assert(JSON.stringify(freeSpot([{ x: 0, y: 0, w: 4, h: 4 }], 4, 4)) === '{"x":4,"y":0}', 'freeSpot')
 
 export default function App() {
-  const [db, setDb] = useState(load)
+  // Susunan menu per akun dari backend (tabel portal_spaces): { [userId]: menus }.
+  const [spaces, setSpaces] = useState({})
+  const [spaceErr, setSpaceErr] = useState('')
+  const [saveState, setSaveState] = useState('') // '' | 'saving' | 'error'
+  const saveTimer = useRef(null)
+  const pending = useRef(null)
+  const [iconTarget, setIconTarget] = useState(null) // { kind: 'menu' | 'page', menuId?, id }
   // Akun yang login, dari backend. undefined = sedang memeriksa token tersimpan.
   const [user, setUser] = useState(() => (getToken() ? undefined : null))
   const [meta, setMeta] = useState({ sources: [] })
@@ -86,22 +87,57 @@ export default function App() {
   const [closed, setClosed] = useState(new Set()) // collapsed menus in the sidebar
   const toggle = id => setClosed(s => { const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n })
   const ask = (title, body, run) => setDialog({ title, body, run })
-  useEffect(() => localStorage.setItem(KEY, JSON.stringify(db)), [db])
+  const ownerId = user && ((user.admin && viewId) || user.id)
+  useEffect(() => {
+    if (!ownerId) return
+    let live = true
+    setSpaceErr('')
+    api(ownerId === user.id ? '/spaces' : `/spaces/${ownerId}`)
+      .then(r => live && setSpaces(s => ({ ...s, [ownerId]: r.menus || [] })))
+      .catch(e => live && setSpaceErr(e.message))
+    return () => { live = false }
+  }, [ownerId, user?.id])
+  // Simpan ke server 400 ms sesudah perubahan terakhir, supaya geser/ubah ukuran blok tidak mengirim puluhan permintaan.
+  const flush = useCallback(() => {
+    clearTimeout(saveTimer.current)
+    const menus = pending.current
+    if (!menus) return
+    pending.current = null
+    api('/spaces', { method: 'PUT', body: { menus } }).then(() => setSaveState(s => (pending.current ? s : '')), () => setSaveState('error'))
+  }, [])
+  useEffect(() => { addEventListener('beforeunload', flush); return () => { removeEventListener('beforeunload', flush); flush() } }, [flush])
 
   if (user === undefined) return <div className="boot" aria-busy="true">Memuat portal...</div>
   if (!user) return <Login onLogin={(t, u) => { setToken(t); setUser(u) }} />
 
-  const ownerId = (user.admin && viewId) || user.id
   const owner = (ownerId === user.id ? user : people.find(u => u.id === ownerId)) || user
   const own = ownerId === user.id
-  const menus = db.spaces[ownerId] || []
+  const loaded = spaces[ownerId] !== undefined
+  const menus = spaces[ownerId] || []
   // A menu has its own canvas (its landing page); pageId may point at a menu or at one of its sub menus.
   const selMenu = menus.find(m => m.id === pageId)
   const menu = selMenu || menus.find(m => m.pages.some(p => p.id === pageId)) || menus[0]
   const page = selMenu || menu?.pages.find(p => p.id === pageId) || menu
   const isMenuView = !!page && page === menu
 
-  const save = fn => setDb(d => { const c = structuredClone(d); c.spaces[user.id] ??= []; fn(c.spaces[user.id]); return c })
+  const save = fn => {
+    if (spaces[user.id] === undefined) return // belum termuat: jangan menimpa menu di server dengan daftar kosong
+    setSpaces(d => {
+      const next = structuredClone(d[user.id])
+      fn(next)
+      pending.current = next
+      return { ...d, [user.id]: next }
+    })
+    setSaveState('saving')
+    clearTimeout(saveTimer.current)
+    saveTimer.current = setTimeout(flush, 400)
+  }
+  const setNavIcon = (t, icon) => save(ms => {
+    const m = ms.find(x => x.id === (t.kind === 'menu' ? t.id : t.menuId))
+    const item = t.kind === 'menu' ? m : m?.pages.find(q => q.id === t.id)
+    if (item) icon ? (item.icon = icon) : delete item.icon
+  })
+  const iconItem = iconTarget && (iconTarget.kind === 'menu' ? menus.find(m => m.id === iconTarget.id) : menus.find(m => m.id === iconTarget.menuId)?.pages.find(q => q.id === iconTarget.id))
   const editPage = fn => save(ms => { const p = [...ms, ...ms.flatMap(m => m.pages)].find(p => p.id === page.id); p.blocks ??= []; fn(p) })
   const addMenu = t => { const id = uid(); save(ms => ms.push({ id, title: t, pages: [], blocks: [{ id: uid(), type: 'shortcuts', x: 0, y: 0, w: COLS, h: 6, title: 'Sub menu' }] })); setPageId(id) }
   const addPage = (menuId, t) => { const id = uid(); save(ms => ms.find(m => m.id === menuId).pages.push({ id, title: t, blocks: [] })); setPageId(id) }
@@ -134,17 +170,21 @@ export default function App() {
             {(people.length ? people : [user]).map(u => <option key={u.id} value={u.id}>{u.name} ({u.division})</option>)}
           </select>
         </label>}
-        <div className="navs" onClick={e => e.target.closest('.item, .menu-title') && !e.target.closest('.chevbtn, .x, input') && setNavOpen(false)}>
+        <div className="navs" onClick={e => e.target.closest('.item, .menu-title') && !e.target.closest('.chevbtn, .x, .navico-btn, input') && setNavOpen(false)}>
           {menus.map(m => (
             <nav key={m.id}>
               <div className={'menu-title' + (m.id === page?.id ? ' active' : m.id === menu?.id ? ' current' : '')} role="button" tabIndex={0} onClick={() => { setPageId(m.id); closed.has(m.id) && toggle(m.id) }} onKeyDown={e => e.key === 'Enter' && setPageId(m.id)}>
                 <span className="chevbtn" role="button" tabIndex={0} aria-expanded={!closed.has(m.id)} aria-label={(closed.has(m.id) ? 'Buka ' : 'Tutup ') + m.title} onClick={e => { e.stopPropagation(); toggle(m.id) }} onKeyDown={e => { if (e.key === 'Enter') { e.stopPropagation(); toggle(m.id) } }}><span className={'chev' + (closed.has(m.id) ? '' : ' open')} /></span>
+                {m.icon && <NavIcon item={m} own={own} label="menu" onPick={() => setIconTarget({ kind: 'menu', id: m.id })} />}
                 {own ? <Editable value={m.title} onSave={t => save(ms => { ms.find(x => x.id === m.id).title = t })} /> : <span>{m.title}</span>}
+                {own && !m.icon && <NavIcon item={m} own label="menu" onPick={() => setIconTarget({ kind: 'menu', id: m.id })} />}
                 {own && <button className="x" title="Hapus menu" onClick={e => { e.stopPropagation(); ask(`Hapus menu ${m.title}?`, 'Semua sub menu dan isinya ikut terhapus.', () => save(ms => ms.splice(ms.findIndex(x => x.id === m.id), 1))) }}>&times;</button>}
               </div>
               {!closed.has(m.id) && <div className="subs">{m.pages.map(p => (
                 <div key={p.id} className={'item' + (p.id === page?.id ? ' active' : '')} onClick={() => setPageId(p.id)}>
+                  {p.icon && <NavIcon item={p} own={own} label="sub menu" onPick={() => setIconTarget({ kind: 'page', menuId: m.id, id: p.id })} />}
                   {own ? <Editable value={p.title} onSave={t => save(ms => { ms.find(x => x.id === m.id).pages.find(q => q.id === p.id).title = t })} /> : <span>{p.title}</span>}
+                  {own && !p.icon && <NavIcon item={p} own label="sub menu" onPick={() => setIconTarget({ kind: 'page', menuId: m.id, id: p.id })} />}
                   {own && <button className="x" title="Hapus sub menu" onClick={e => { e.stopPropagation(); ask(`Hapus ${p.title}?`, 'Semua blok di halaman ini ikut terhapus.', () => save(ms => { const x = ms.find(x => x.id === m.id); x.pages = x.pages.filter(q => q.id !== p.id) })) }}>&times;</button>}
                 </div>
               ))}
@@ -162,14 +202,16 @@ export default function App() {
         <div className="me">
           <span className="avatar" aria-hidden="true">{initials(user.name)}</span>
           <div className="me-text"><b>{user.name}</b><small>{user.admin ? 'Administrator' : user.division}</small></div>
-          <button className="ghost xs" onClick={() => { api('/logout', { method: 'POST' }).catch(() => {}); setToken(null); setUser(null); setViewId(null); setSys(null) }}>Keluar</button>
+          <button className="ghost xs" onClick={() => { flush(); api('/logout', { method: 'POST' }).catch(() => {}); setToken(null); setUser(null); setViewId(null); setSys(null); setSpaces({}); setPageIdRaw(null) }}>Keluar</button>
         </div>
       </aside>
 
       <main>
         {sys === 'menu' ? <MenuManager menus={menus} save={save} ask={ask} go={setPageId} canEdit={own} ownerName={owner.name} />
         : sys === 'sources' && user.admin ? <SourcesPage ask={ask} goUsers={() => setSys('users')} onChanged={() => { clearSourceCache(); reloadMeta() }} />
-        : sys === 'users' && user.admin ? <UsersPage me={user} ask={ask} onChanged={(list, isSelf) => { setPeople(list); if (isSelf) api('/me').then(r => setUser(r.user)); clearSourceCache(); reloadMeta() }} onDeleted={id => setDb(d => { const spaces = { ...d.spaces }; delete spaces[id]; return { ...d, spaces } })} />
+        : sys === 'users' && user.admin ? <UsersPage me={user} ask={ask} onChanged={(list, isSelf) => { setPeople(list); if (isSelf) api('/me').then(r => setUser(r.user)); clearSourceCache(); reloadMeta() }} onDeleted={id => setSpaces(d => { const n = { ...d }; delete n[id]; return n })} />
+        : spaceErr ? <div className="start"><p className="err">Susunan menu gagal dimuat: {spaceErr}</p></div>
+        : !loaded ? <div className="start"><div className="skeleton" /></div>
         : !page ? (
           <div className="start">
             {!own ? <p className="muted">{owner.name} belum menyusun portal.</p>
@@ -184,7 +226,8 @@ export default function App() {
                 <button className="crumb-link" onClick={() => setPageId(menu.id)}>{menu.title}</button>
                 <span aria-hidden="true">/</span><span>{page.title}</span>
               </nav>}
-              <h1>{page.title}</h1>
+              <h1 className="pagetitle">{page.icon && <Icon name={page.icon} className="pageico" />}{page.title}</h1>
+              {saveState && <small className={'savestate ' + saveState}>{saveState === 'saving' ? 'Menyimpan...' : 'Gagal menyimpan. Perubahan dicoba lagi saat Anda mengubah sesuatu.'}</small>}
             </div>
             {own ? <button className={editing ? 'done' : ''} onClick={() => { setEditing(!editing); setSel(null) }}><Icon name={editing ? 'check' : 'gear'} className="btnico" />{editing ? 'Selesai' : 'Edit layout'}</button> : <span className="badge">Hanya lihat</span>}
           </div>
@@ -210,6 +253,7 @@ export default function App() {
         onRow={cols => { addRow(cols); setPicker(null) }}
         onBlock={type => { picker.fill ? fillSlot(picker.fill, type) : addBlock(type); setPicker(null) }} />}
       {dialog && <Dialog title={dialog.title} body={dialog.body} onYes={dialog.run} onClose={() => setDialog(null)} />}
+      {iconItem && <IconModal title={iconItem.title} value={iconItem.icon} onPick={icon => { setNavIcon(iconTarget, icon); setIconTarget(null) }} onClose={() => setIconTarget(null)} />}
     </div>
     </MetaCtx.Provider>
     </UserCtx.Provider>
@@ -395,7 +439,7 @@ function Block({ b, editable, onChange, onDelete, subs, go, mode = 'canvas', sel
           : <ol className="timeline">{[...b.items].sort((a, c) => (a[0] || '').localeCompare(c[0] || '')).map((it, i) => <li key={i} className={it[0] < today() ? 'past' : ''}><time>{it[0]}</time>{it[1]}</li>)}</ol>)}
 
         {b.type === 'shortcuts' && (subs.length
-          ? <div className="shortcuts">{subs.map(p => <button key={p.id} className="shortcut" onClick={() => go(p.id)}><b>{p.title}</b><small>{(p.blocks || []).filter(x => x.type !== 'empty').length} blok</small></button>)}</div>
+          ? <div className="shortcuts">{subs.map(p => <button key={p.id} className="shortcut" onClick={() => go(p.id)}><span className="shortcut-top">{p.icon && <Icon name={p.icon} className="shortcut-ico" />}<b>{p.title}</b></span><small>{(p.blocks || []).filter(x => x.type !== 'empty').length} blok</small></button>)}</div>
           : <p className="muted">Belum ada sub menu. Tambah lewat sidebar.</p>)}
 
         {b.type === 'data' && (editing ? <MetricSelect b={b} set={set} /> : <DataView metric={b.metric} periode={b.periode} />)}
@@ -416,11 +460,8 @@ function StylePanel({ b, set }) {
         {SWATCHES.map(s => { const accent = ACCENT.has(b.type), on = accent ? b.accent === s.bg : (b.bg || '#ffffff') === s.bg
           return <button key={s.name} title={s.name} aria-label={'Warna ' + s.name} className={'sw' + (on ? ' on' : '')} style={{ background: s.bg }} onClick={() => set(accent ? { accent: s.bg } : { bg: s.bg === '#ffffff' ? undefined : s.bg, fg: s.bg === '#ffffff' ? undefined : s.fg })} /> })}
       </div>
+      {!['divider', 'progress', 'badge', 'quote', 'image'].includes(b.type) && <IconPicker value={b.icon} onChange={icon => set({ icon })} />}
       <div className="stylerow">
-        {!['divider', 'progress', 'badge', 'quote', 'image'].includes(b.type) && <select value={b.icon || ''} onChange={e => set({ icon: e.target.value || undefined })} aria-label="Ikon">
-          <option value="">Tanpa ikon</option>
-          {Object.entries(ICON_NAMES).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
-        </select>}
         <span className="seg" role="group" aria-label="Rata teks">
           {[['left', 'Kiri'], ['center', 'Tengah'], ['right', 'Kanan']].map(([v, l]) => <button key={v} className={(b.align || (b.type === 'heading' ? 'center' : 'left')) === v ? 'on' : ''} onClick={() => set({ align: v })}>{l}</button>)}
         </span>
@@ -460,14 +501,15 @@ function Picker({ kind, onClose, onRow, onBlock }) {
 // Ambil data satu sumber lewat backend; dipakai blok dan pemilih metrik.
 function useSource(id, periode) {
   const [st, setSt] = useState({ loading: !!id })
+  const [tick, setTick] = useState(0) // > 0: ambil ulang dari sumber (tombol Segarkan / Coba lagi)
   useEffect(() => {
     if (!id) return
     let live = true
-    setSt({ loading: true })
-    sourceData(id, periode).then(d => live && setSt({ data: d }), e => live && setSt({ error: e.message }))
+    setSt(s => ({ loading: true, data: tick ? s.data : undefined }))
+    sourceData(id, periode, tick > 0).then(d => live && setSt({ data: d }), e => live && setSt({ error: e.message }))
     return () => { live = false }
-  }, [id, periode])
-  return st
+  }, [id, periode, tick])
+  return { ...st, reload: () => setTick(t => t + 1) }
 }
 
 // Dua langkah: pilih aplikasi/sumber, lalu datanya. Hanya sumber yang boleh dilihat akun ini.
@@ -504,6 +546,40 @@ function MetricSelect({ b, set }) {
   )
 }
 
+// Ikon menu / sub menu di sidebar. Pemilik bisa klik untuk memilih atau mengganti ikon.
+function NavIcon({ item, own, label, onPick }) {
+  if (!own) return item.icon ? <Icon name={item.icon} className="navico" /> : null
+  return item.icon
+    ? <button type="button" className="navico-btn" title={'Ganti ikon ' + label} aria-label={`Ganti ikon ${label} ${item.title}`} onClick={e => { e.stopPropagation(); onPick() }}><Icon name={item.icon} className="navico" /></button>
+    : <button type="button" className="x ico-add" title={'Pilih ikon ' + label} aria-label={`Pilih ikon ${label} ${item.title}`} onClick={e => { e.stopPropagation(); onPick() }}><Icon name="ico_pick" className="navico-sm" /></button>
+}
+
+function IconPicker({ value, onChange, wide }) {
+  return (
+    <div className="iconpicker">
+      <div className="iconpicker-head"><span>Ikon</span><span className="iconpicker-cur">{value ? <><Icon name={value} className="btnico" />{ICON_NAMES[value]}</> : 'Tanpa ikon'}</span></div>
+      <div className={'icon-grid' + (wide ? ' wide' : '')} role="radiogroup" aria-label="Pilih ikon">
+        <button type="button" role="radio" aria-checked={!value} className={'icon-tile' + (!value ? ' on' : '')} onClick={() => onChange(undefined)} title="Tanpa ikon"><Icon name="ico_none" /><span>Tanpa</span></button>
+        {Object.entries(ICON_NAMES).map(([k, l]) => (
+          <button key={k} type="button" role="radio" aria-checked={value === k} className={'icon-tile' + (value === k ? ' on' : '')} onClick={() => onChange(k)} title={l}><Icon name={k} /><span>{l}</span></button>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+function IconModal({ title, value, onPick, onClose }) {
+  useEffect(() => { const k = e => e.key === 'Escape' && onClose(); addEventListener('keydown', k); return () => removeEventListener('keydown', k) }, [onClose])
+  return (
+    <div className="backdrop" onClick={onClose}>
+      <div className="picker iconmodal" role="dialog" aria-modal="true" aria-labelledby="ip-t" onClick={e => e.stopPropagation()}>
+        <div className="picker-head"><h2 id="ip-t">Ikon: {title}</h2><button className="ghost xs" onClick={onClose}>Tutup</button></div>
+        <IconPicker value={value} onChange={onPick} wide />
+      </div>
+    </div>
+  )
+}
+
 function DataView({ metric, periode }) {
   const { sources } = useContext(MetaCtx)
   const source = sources.find(s => s.id === sourceOf(metric))
@@ -511,7 +587,7 @@ function DataView({ metric, periode }) {
   const st = useSource(source && metric ? source.id : null, per)
   if (!metric) return <p className="muted">Belum memilih data. Klik Edit.</p>
   if (!source) return <p className="muted">Anda tidak punya akses ke data ini, atau sumbernya nonaktif.</p>
-  if (st.error) return <p className="err small">{st.error}</p>
+  if (st.error) return <div className="dataview"><p className="err small">{st.error}</p><button type="button" className="ghost xs retry" onClick={st.reload}>Coba lagi</button></div>
   // Belum ada data (baru dimuat atau sumber baru diketahui): tampilkan kerangka, jangan hitung apa pun.
   if (!st.data) return <div className="dataview"><div className="skeleton" /><div className="skeleton short" /></div>
   const m = evalMetric(metric, source, st.data)
@@ -521,7 +597,7 @@ function DataView({ metric, periode }) {
   // Hari ini cukup jam, supaya muat di kartu kecil.
   const when = isNaN(at) ? '-' : at.toDateString() === new Date().toDateString() ? at.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }) : at.toLocaleString('id-ID', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
   const state = d.sample ? 'contoh' : d.stale ? 'lama' : 'live'
-  const foot = <small className={'datafoot ' + state} title={state === 'contoh' ? 'Data contoh: alamat atau token sumber ini belum diisi di backend portal.' : d.stale ? 'Data lama: sumber sedang tidak bisa diakses. ' + (d.error || '') : ''}><i className={'dot' + (d.sample ? ' sample' : d.stale ? ' stale' : '')} /><span className="src">{source.name}{per ? ', ' + PERIODS[source.id][per].toLowerCase() : ''}{state === 'contoh' ? ', data contoh' : state === 'lama' ? ', data lama' : ''}, </span>{when}</small>
+  const foot = <small className={'datafoot ' + state} title={state === 'contoh' ? 'Data contoh: alamat atau token sumber ini belum diisi di backend portal.' : d.stale ? 'Data lama: sumber sedang tidak bisa diakses. ' + (d.error || '') : ''}><i className={'dot' + (d.sample ? ' sample' : d.stale ? ' stale' : '')} /><span className="src">{source.name}{per && per !== 'semua' ? ', ' + PERIODS[source.id][per].toLowerCase() : ''}{state === 'contoh' ? ', data contoh' : state === 'lama' ? ', data lama' : ''}, </span>{when}<button type="button" className="refresh" title="Ambil ulang data dari sumber" aria-label={'Segarkan data ' + source.name} disabled={st.loading} onClick={st.reload}><Icon name="t_refresh" /></button></small>
   if (m.kind === 'list' && !v.length) return <div className="dataview"><p className="muted">Belum ada data periode ini.</p>{foot}</div>
   if (m.kind === 'list') return <div className="dataview"><table><thead><tr>{m.cols.map(c => <th key={c}>{c}</th>)}</tr></thead><tbody>{v.map((r, i) => <tr key={i}>{r.map((c, j) => <td key={j}>{c}</td>)}</tr>)}</tbody></table>{foot}</div>
   if (m.kind === 'bars') { const max = Math.max(1, ...v.map(r => r[1])); return <div className="dataview"><div className="bars">{v.map(([l, n], i) => <div key={l + i} className="bar" title={`${l}: ${fmt(n)}`}><b>{n >= 1e6 ? rupiah(n).replace('Rp ', '') : n}</b><i style={{ height: (n / max * 100) + '%' }} /><span>{l}</span></div>)}</div>{foot}</div> }

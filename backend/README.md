@@ -1,35 +1,45 @@
 # Backend portal SKMI Group
 
-Laravel 12 tanpa database: data di `storage/app/portal/*.json` (users, sources, settings).
-Token sumber data dan nilai header disimpan terenkripsi dengan `APP_KEY`; tidak pernah dikirim ke browser.
+Laravel 12. Database: SQLite di laptop (otomatis), MySQL di cPanel.
 
-## Jalankan lokal
+Isinya:
+- Login akun portal (password di-hash, token di tabel `portal_tokens`, berlaku 7 hari).
+- Susunan menu per akun (`portal_spaces`). Admin bisa membaca portal akun lain, tidak bisa mengubahnya.
+- Pengguna, divisi, dan akses data per divisi (halaman Pengguna & akses).
+- Sumber data:
+  - Bawaan (E-Presensi, Sistem Marketing, Quotation) dipasang dari `.env`: `PRESENSI_URL/TOKEN`, `MARKETING_URL/TOKEN`, `QUOTATION_URL/TOKEN`. Tanpa URL atau token dipakai data contoh (`resources/portal/samples`).
+  - Tambahan (Google Sheets, CSV, API JSON) lewat halaman Sumber data. Token dan nilai header disimpan terenkripsi dengan `APP_KEY`, tidak pernah dikirim ke browser.
+- Proxy ke tiap aplikasi dengan cache 5 menit. Data terakhir yang berhasil tetap ditampilkan (ditandai "data lama") kalau sumber sedang gagal.
+
+## Menjalankan di laptop
+
+Dari folder root repo: `npm start` (atau klik dua kali `mulai.bat`). Skrip menyiapkan `.env`, SQLite, migrasi, akun demo, lalu menyalakan backend (http://127.0.0.1:8010) dan frontend (http://localhost:5181).
+
+Manual:
 
 ```
 cp .env.example .env
 php artisan key:generate
+php artisan migrate --seed --seeder=PortalSeeder
 php artisan serve --port=8010
 ```
 
-Frontend (`../frontend`, `npm run dev`) meneruskan `/api` ke port 8010.
-Akun awal sama dengan akun demo (admin/admin, hrd/hrd, finance/finance, ...). Ganti password setelah dipasang.
+Tes: `php artisan test`.
 
 ## API
 
 | Method | Path | Siapa |
 |---|---|---|
-| POST | /api/login | publik (10x/menit) |
-| GET | /api/me, /api/meta | login |
-| GET | /api/sources/{id}/data | login, dicek akses divisi |
-| GET/POST/PUT/DELETE | /api/sources, /api/sources/test, /api/sources/{id}/refresh | admin |
-| GET/POST/PUT/DELETE | /api/users | admin |
-| PUT | /api/access | admin |
+| POST | `/api/login`, `/api/logout` | semua |
+| GET | `/api/me`, `/api/meta` (sumber yang boleh dilihat) | login |
+| GET, PUT | `/api/spaces`, `/api/spaces/{userId}` (admin, baca saja) | login |
+| GET | `/api/sources/{id}/data?periode=&refresh=1` | login, dicek akses divisi |
+| GET, POST, PUT, DELETE | `/api/sources`, `/api/sources/test`, `/api/sources/{id}/refresh` | admin |
+| GET, POST, PUT, DELETE | `/api/users`, `PUT /api/access` | admin |
 
-Jenis sumber: `skmi` (endpoint ringkasan aplikasi SKMI, header `X-Portal-Token`), `json_api`, `google_sheet`, `csv_url`.
-Sumber bawaan E-Presensi dan Sistem Marketing memakai data contoh (`resources/portal/samples`) selama alamatnya kosong.
-Hasil disimpan di cache sesuai "Segarkan tiap (menit)"; bila sumber gagal, data terakhir dipakai dan ditandai.
+## Pasang di cPanel
 
-## Produksi
-
-`APP_DEBUG=false`, isi `PORTAL_FRONTEND_ORIGINS` dengan alamat frontend, `APP_KEY` jangan diganti setelah token disimpan
-(token lama tidak bisa dibuka lagi). Folder `storage/app/portal` harus bisa ditulis dan ikut dibackup.
+1. Buat database MySQL, isi `DB_*` di `.env` (`DB_CONNECTION=mysql`), `APP_ENV=production`, `APP_DEBUG=false`, `FRONTEND_URL` = alamat portal.
+2. Isi `*_URL` dan `*_TOKEN` tiap aplikasi. Token tidak pernah masuk git atau chat.
+3. `composer install --no-dev`, `php artisan migrate --force`, `php artisan db:seed --class=PortalSeeder --force` (sekali, membuat akun awal; segera ganti password-nya), `php artisan config:cache`.
+4. Frontend: build dengan `VITE_API_BASE_URL` = alamat backend ini.
