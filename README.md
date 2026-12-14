@@ -12,7 +12,7 @@ Target fase ini: **dashboard portal menampilkan data dari 3 ekosistem**.
 
 | Ekosistem | Stack | Hosting | Endpoint ringkasan | Status |
 |---|---|---|---|---|
-| E-Presensi | Express + MySQL | VPS (PM2 + Nginx) | `GET /api/portal/summary` | Selesai di kode, siap dipasang (`deploy/`) |
+| E-Presensi | Express + MySQL | VPS (PM2 + Nginx) | `GET /api/portal/summary` | Live di VPS |
 | Sistem Marketing | Laravel + MySQL | cPanel (marketing.cakralab.my.id) | `GET /api/portal/summary` | Live di server |
 | Quotation | Laravel + MySQL | cPanel | `GET /api/portal/summary` | Terpasang di server; subdomain API belum punya DNS publik |
 | Backend portal | Laravel (rencana) | cPanel | memanggil 3 endpoint di atas | Belum dibuat |
