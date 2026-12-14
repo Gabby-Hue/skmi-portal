@@ -1,26 +1,31 @@
-import { createContext, useContext, useEffect, useState } from 'react'
+import { Component, createContext, useCallback, useContext, useEffect, useState } from 'react'
 import GridLayout, { useContainerWidth, verticalCompactor } from 'react-grid-layout'
 import 'react-grid-layout/css/styles.css'
 import { SEED } from './seed'
-import { METRICS, PERIODS, SOURCES, canSee, getSummary, rupiah } from './connectors'
+import { PERIODS, evalMetric, fmt, metricsFor, rupiah, sourceOf } from './connectors'
+import { api, clearSourceCache, getToken, setToken, sourceData } from './api'
+import { SYS_PAGES, MenuManager, SourcesPage, UsersPage } from './Settings'
 
 // The signed-in user, so blocks can hide data sources the role may not see.
 const UserCtx = createContext(null)
+// Sumber data yang boleh dilihat akun ini, dari GET /api/meta.
+const MetaCtx = createContext({ sources: [] })
 import { COLS, SWATCHES, ICON_NAMES, Icon, TEMPLATES, LAYOUTS } from './graphics'
 
-// shortcut: data in localStorage + plaintext demo passwords, prototype only. Upgrade to Laravel API + hashed auth before real use.
+// Login, pengguna, akses, dan sumber data ada di backend portal (backend/).
+// shortcut: susunan menu dan kanvas per akun masih di localStorage; pindah ke backend berikutnya.
 const KEY = 'skmi-portal-v1'
 const uid = () => Math.random().toString(36).slice(2, 9)
 const today = () => new Date().toISOString().slice(0, 10)
 
-const load = () => { try { return JSON.parse(localStorage.getItem(KEY)) || SEED } catch { return SEED } }
+const load = () => { try { const d = JSON.parse(localStorage.getItem(KEY)); return d?.spaces ? { spaces: d.spaces } : { spaces: SEED.spaces } } catch { return { spaces: SEED.spaces } } }
 
 // Status words get a colour chip; colour carries a real state only (PCM DESIGN.md).
 const STATUS = { Aktif: 'ok', Lunas: 'ok', Selesai: 'ok', Perpanjang: 'warn', Pending: 'warn', Interview: 'warn', 'Tes teknis': 'warn', Kedaluwarsa: 'bad', Telat: 'bad' }
 
 const TYPES = {
   text: { label: 'Teks', ico: 't_text', w: 8, h: 8, make: () => ({ title: 'Catatan', body: '' }) },
-  heading: { label: 'Judul besar', ico: 't_heading', w: 8, h: 6, make: () => ({ text: 'Judul', bg: '#1d4ed8', fg: '#ffffff', size: 'l', frameless: true }) },
+  heading: { label: 'Judul besar', ico: 't_heading', w: 8, h: 6, make: () => ({ text: 'Judul', bg: '#30419b', fg: '#ffffff', size: 'l', frameless: true }) },
   links: { label: 'Tautan Drive', ico: 't_link', w: 6, h: 8, make: () => ({ title: 'Tautan', links: [['Folder Drive', 'https://drive.google.com']] }) },
   table: { label: 'Tabel', ico: 't_table', w: 12, h: 10, make: () => ({ title: 'Tabel', rows: [['Kolom 1', 'Kolom 2'], ['', '']] }) },
   timeline: { label: 'Timeline', ico: 'calendar', w: 8, h: 10, make: () => ({ title: 'Timeline', items: [[today(), 'Kegiatan']] }) },
@@ -29,11 +34,11 @@ const TYPES = {
   data: { label: 'Data aplikasi', ico: 'chart', w: 6, h: 6, make: () => ({ title: 'Data aplikasi', metric: '' }) },
   shortcuts: { label: 'Shortcut sub menu', ico: 't_grid', w: 24, h: 6, make: () => ({ title: 'Sub menu' }) },
   // Graphic elements (Canva "Elements"): no title bar, colour via the accent swatch.
-  shape: { group: 'grafis', label: 'Bentuk', ico: 't_shape', w: 6, h: 6, make: () => ({ shape: 'rect', text: '', bg: '#1d4ed8', fg: '#ffffff', frameless: true }) },
+  shape: { group: 'grafis', label: 'Bentuk', ico: 't_shape', w: 6, h: 6, make: () => ({ shape: 'rect', text: '', bg: '#30419b', fg: '#ffffff', frameless: true }) },
   divider: { group: 'grafis', label: 'Garis', ico: 't_line', w: 24, h: 1, minH: 1, make: () => ({ thick: 2, dashed: false, accent: '#cbd5e1', frameless: true }) },
-  sticker: { group: 'grafis', label: 'Stiker ikon', ico: 'star', w: 3, h: 4, make: () => ({ icon: 'check', accent: '#1d4ed8', frameless: true }) },
+  sticker: { group: 'grafis', label: 'Stiker ikon', ico: 'star', w: 3, h: 4, make: () => ({ icon: 'check', accent: '#30419b', frameless: true }) },
   badge: { group: 'grafis', label: 'Label', ico: 't_tag', w: 4, h: 2, minH: 1, make: () => ({ text: 'Label', bg: '#fef3c7', fg: '#78350f', frameless: true }) },
-  progress: { group: 'grafis', label: 'Progress', ico: 't_bar', w: 8, h: 3, make: () => ({ label: 'Progres', value: 60, accent: '#1d4ed8', frameless: true }) },
+  progress: { group: 'grafis', label: 'Progress', ico: 't_bar', w: 8, h: 3, make: () => ({ label: 'Progres', value: 60, accent: '#30419b', frameless: true }) },
   quote: { group: 'grafis', label: 'Kutipan', ico: 't_quote', w: 10, h: 5, make: () => ({ text: 'Tulis kutipan atau info penting di sini.', author: '', accent: '#f26b3a', frameless: true }) },
 }
 // These types take the swatch as an accent colour instead of filling the card.
@@ -49,14 +54,27 @@ console.assert(JSON.stringify(freeSpot([{ x: 0, y: 0, w: 4, h: 4 }], 4, 4)) === 
 
 export default function App() {
   const [db, setDb] = useState(load)
-  const [user, setUser] = useState(() => db.users.find(u => u.id === sessionStorage.getItem('uid')) || null)
+  // Akun yang login, dari backend. undefined = sedang memeriksa token tersimpan.
+  const [user, setUser] = useState(() => (getToken() ? undefined : null))
+  const [meta, setMeta] = useState({ sources: [] })
+  const [people, setPeople] = useState([]) // admin: daftar akun untuk "Lihat portal akun"
+  const reloadMeta = useCallback(() => api('/meta').then(setMeta).catch(() => {}), [])
+  useEffect(() => { if (user === undefined) api('/me').then(r => setUser(r.user)).catch(() => setUser(null)) }, [user])
+  useEffect(() => { const out = () => setUser(null); addEventListener('portal:logout', out); return () => removeEventListener('portal:logout', out) }, [])
+  useEffect(() => {
+    if (!user) return
+    clearSourceCache(); reloadMeta()
+    if (user.admin) api('/users').then(r => setPeople(r.users)).catch(() => {})
+  }, [user, reloadMeta])
   const [viewId, setViewId] = useState(null) // admin can inspect another account, read-only
-  const [pageId, setPageId] = useState(null)
+  const [pageId, setPageIdRaw] = useState(null)
+  const [sys, setSys] = useState(null) // settings page: menu | sources | users
+  const setPageId = id => { setSys(null); setPageIdRaw(id) }
   const [editing, setEditing] = useState(false)
   const [sel, setSel] = useState(null) // block open in the side inspector
   const [picker, setPicker] = useState(null) // 'row' | 'block' | { fill: slotId }
   const [navOpen, setNavOpen] = useState(false) // phone drawer
-  useEffect(() => setNavOpen(false), [pageId, viewId])
+  useEffect(() => setNavOpen(false), [pageId, viewId, sys])
   // Phone top bar hides while scrolling down and returns on any scroll up.
   const [barHidden, setBarHidden] = useState(false)
   useEffect(() => {
@@ -70,10 +88,11 @@ export default function App() {
   const ask = (title, body, run) => setDialog({ title, body, run })
   useEffect(() => localStorage.setItem(KEY, JSON.stringify(db)), [db])
 
-  if (!user) return <Login users={db.users} onLogin={u => { sessionStorage.setItem('uid', u.id); setUser(u) }} />
+  if (user === undefined) return <div className="boot" aria-busy="true">Memuat portal...</div>
+  if (!user) return <Login onLogin={(t, u) => { setToken(t); setUser(u) }} />
 
   const ownerId = (user.admin && viewId) || user.id
-  const owner = db.users.find(u => u.id === ownerId)
+  const owner = (ownerId === user.id ? user : people.find(u => u.id === ownerId)) || user
   const own = ownerId === user.id
   const menus = db.spaces[ownerId] || []
   // A menu has its own canvas (its landing page); pageId may point at a menu or at one of its sub menus.
@@ -101,17 +120,18 @@ export default function App() {
 
   return (
     <UserCtx.Provider value={user}>
+    <MetaCtx.Provider value={meta}>
     <div className={'shell' + (navOpen ? ' nav-open' : '')}>
       <div className={'topbar' + (barHidden && !navOpen ? ' hidden' : '')}>
         <button className="burger" aria-label={navOpen ? 'Tutup menu' : 'Buka menu'} aria-expanded={navOpen} onClick={() => setNavOpen(!navOpen)}><span /><span /><span /></button>
-        <b>{page?.title || 'SKMI Group'}</b>
+        <b>{sys ? SYS_PAGES[sys].title : page?.title || 'SKMI Group'}</b>
       </div>
       {navOpen && <div className="scrim" onClick={() => setNavOpen(false)} />}
       <aside>
-        <div className="brand">SKMI Group<small>{owner.name}, {owner.division}</small></div>
+        <div className="brand"><span className="brand-mark" aria-hidden="true">S</span><span className="brand-text">SKMI Group<small>{own ? 'Portal internal' : `Portal ${owner.name}`}</small></span></div>
         {user.admin && <label className="viewas">Lihat portal akun
           <select value={ownerId} onChange={e => { setViewId(e.target.value); setPageId(null) }}>
-            {db.users.map(u => <option key={u.id} value={u.id}>{u.name} ({u.division})</option>)}
+            {(people.length ? people : [user]).map(u => <option key={u.id} value={u.id}>{u.name} ({u.division})</option>)}
           </select>
         </label>}
         <div className="navs" onClick={e => e.target.closest('.item, .menu-title') && !e.target.closest('.chevbtn, .x, input') && setNavOpen(false)}>
@@ -133,14 +153,24 @@ export default function App() {
           ))}
           {own && <AddInline label="+ Menu baru" placeholder="Nama menu, misal HRD GA" onAdd={addMenu} strong />}
         </div>
+        <div className="sysnav" aria-label="Pengaturan">
+          <small>Pengaturan</small>
+          {Object.entries(SYS_PAGES).filter(([, p]) => !p.admin || user.admin).map(([k, p]) => (
+            <button key={k} className={'sysitem' + (sys === k ? ' active' : '')} onClick={() => setSys(k)}><Icon name={p.icon} className="btnico" />{p.title}</button>
+          ))}
+        </div>
         <div className="me">
-          <div><b>{user.name}</b><small>{user.admin ? 'Administrator' : user.division}</small></div>
-          <button className="ghost xs" onClick={() => { sessionStorage.removeItem('uid'); setUser(null); setViewId(null) }}>Keluar</button>
+          <span className="avatar" aria-hidden="true">{initials(user.name)}</span>
+          <div className="me-text"><b>{user.name}</b><small>{user.admin ? 'Administrator' : user.division}</small></div>
+          <button className="ghost xs" onClick={() => { api('/logout', { method: 'POST' }).catch(() => {}); setToken(null); setUser(null); setViewId(null); setSys(null) }}>Keluar</button>
         </div>
       </aside>
 
       <main>
-        {!page ? (
+        {sys === 'menu' ? <MenuManager menus={menus} save={save} ask={ask} go={setPageId} canEdit={own} ownerName={owner.name} />
+        : sys === 'sources' && user.admin ? <SourcesPage ask={ask} goUsers={() => setSys('users')} onChanged={() => { clearSourceCache(); reloadMeta() }} />
+        : sys === 'users' && user.admin ? <UsersPage me={user} ask={ask} onChanged={(list, isSelf) => { setPeople(list); if (isSelf) api('/me').then(r => setUser(r.user)); clearSourceCache(); reloadMeta() }} onDeleted={id => setDb(d => { const spaces = { ...d.spaces }; delete spaces[id]; return { ...d, spaces } })} />
+        : !page ? (
           <div className="start">
             {!own ? <p className="muted">{owner.name} belum menyusun portal.</p>
               : !menu ? <><h2>Buat menu pertama</h2><p className="muted">Menu adalah kelompok, misal HRD GA. Di dalamnya ada sub menu seperti Legalitas atau Timeline.</p>
@@ -149,8 +179,14 @@ export default function App() {
           </div>
         ) : <>
           <div className="pagehead">
-            <div><small className="muted">{isMenuView ? 'Menu' : menu.title}</small><h1>{page.title}</h1></div>
-            {own ? <button onClick={() => { setEditing(!editing); setSel(null) }}>{editing ? 'Selesai' : 'Edit layout'}</button> : <span className="badge">Hanya lihat</span>}
+            <div>
+              {!isMenuView && <nav className="crumb" aria-label="Lokasi">
+                <button className="crumb-link" onClick={() => setPageId(menu.id)}>{menu.title}</button>
+                <span aria-hidden="true">/</span><span>{page.title}</span>
+              </nav>}
+              <h1>{page.title}</h1>
+            </div>
+            {own ? <button className={editing ? 'done' : ''} onClick={() => { setEditing(!editing); setSel(null) }}><Icon name={editing ? 'check' : 'gear'} className="btnico" />{editing ? 'Selesai' : 'Edit layout'}</button> : <span className="badge">Hanya lihat</span>}
           </div>
           {isEditing && <div className="palette" role="toolbar" aria-label="Tambah ke kanvas">
             <button className="ghost" onClick={() => setPicker('row')}><Icon name="t_grid" className="btnico" />Tambah baris</button>
@@ -166,7 +202,7 @@ export default function App() {
             onDelete={id => { editPage(p => { p.blocks = p.blocks.filter(b => b.id !== id) }); setSel(null) }} />
         </>}
       </main>
-      {isEditing && selBlock && <div className="inspector" role="complementary" aria-label="Pengaturan blok">
+      {!sys && isEditing && selBlock && <div className="inspector" role="complementary" aria-label="Pengaturan blok">
         <div className="inspector-head"><b>Atur blok</b><button className="ghost xs" onClick={() => setSel(null)}>Tutup</button></div>
         <Block key={selBlock.id} b={selBlock} mode="inspector" subs={menu.pages} go={setPageId} onChange={changeBlock} />
       </div>}
@@ -175,9 +211,19 @@ export default function App() {
         onBlock={type => { picker.fill ? fillSlot(picker.fill, type) : addBlock(type); setPicker(null) }} />}
       {dialog && <Dialog title={dialog.title} body={dialog.body} onYes={dialog.run} onClose={() => setDialog(null)} />}
     </div>
+    </MetaCtx.Provider>
     </UserCtx.Provider>
   )
 }
+
+// Satu blok yang error hanya menampilkan pesan di blok itu, halaman lain tetap jalan.
+class BlockGuard extends Component {
+  state = { err: null }
+  static getDerivedStateFromError(err) { return { err } }
+  render() { return this.state.err ? <section className="card"><div className="cardbody"><p className="err small">Blok ini gagal ditampilkan.</p></div></section> : this.props.children }
+}
+
+const initials = n => (n || '').split(/\s+/).filter(Boolean).slice(0, 2).map(x => x[0].toUpperCase()).join('')
 
 function Dialog({ title, body, onYes, onClose }) {
   useEffect(() => { const k = e => e.key === 'Escape' && onClose(); addEventListener('keydown', k); return () => removeEventListener('keydown', k) }, [onClose])
@@ -196,7 +242,7 @@ function Dialog({ title, body, onYes, onClose }) {
 }
 
 // Column guides drawn behind the grid in edit mode, matching the 24 columns and 10px gutters exactly.
-const guides = width => { const g = width < 700 ? 4 : 10, col = (width - g * (COLS + 1)) / COLS; return { backgroundImage: `repeating-linear-gradient(to right, transparent 0 ${g}px, rgba(29,78,216,.06) ${g}px ${col + g}px)`, backgroundPositionX: 0 } }
+const guides = width => { const g = width < 700 ? 4 : 10, col = (width - g * (COLS + 1)) / COLS; return { backgroundImage: `repeating-linear-gradient(to right, transparent 0 ${g}px, rgba(48,65,155,.06) ${g}px ${col + g}px)`, backgroundPositionX: 0 } }
 
 function Canvas({ blocks: all, editable, onLayout, onChange, onDelete, ask, subs, go, sel, onSelect, onFill }) {
   const { width, containerRef, mounted } = useContainerWidth()
@@ -214,7 +260,7 @@ function Canvas({ blocks: all, editable, onLayout, onChange, onDelete, ask, subs
         dragConfig={{ enabled: editable, handle: '.drag', cancel: 'button,input,textarea,select,label,a,.stylepanel' }}
         resizeConfig={{ enabled: editable, handles: ['se', 'e', 's', 'w', 'n', 'sw', 'ne', 'nw'] }}
         onLayoutChange={l => editable && !same(l) && onLayout(l)}>
-        {blocks.map(b => <div key={b.id} data-bid={b.id}>{render(b)}</div>)}
+        {blocks.map(b => <div key={b.id} data-bid={b.id}><BlockGuard>{render(b)}</BlockGuard></div>)}
       </GridLayout>}
     </div>
   )
@@ -239,18 +285,34 @@ function AddInline({ label, placeholder, onAdd, open, strong }) {
   )
 }
 
-function Login({ users, onLogin }) {
-  const [f, setF] = useState({ username: '', password: '' }), [err, setErr] = useState('')
-  const submit = e => { e.preventDefault(); const u = users.find(u => u.username === f.username && u.password === f.password); u ? onLogin(u) : setErr('Username atau password salah') }
+const DEMO = ['admin', 'hrd', 'finance', 'finance2', 'finance3', 'ops']
+
+function Login({ onLogin }) {
+  const [f, setF] = useState({ username: '', password: '' }), [err, setErr] = useState(''), [busy, setBusy] = useState(false)
+  const submit = async e => {
+    e.preventDefault(); setBusy(true); setErr('')
+    try { const r = await api('/login', { method: 'POST', body: f }); onLogin(r.token, r.user) } catch (x) { setErr(x.message) } finally { setBusy(false) }
+  }
   return (
+    <div className="login-wrap">
+    <section className="login-side" aria-hidden="true">
+      <span className="brand-mark lg">S</span>
+      <h2>SKMI Group</h2>
+      <p>Dokumen, jadwal, dan angka dari aplikasi perusahaan dalam satu portal.</p>
+    </section>
     <form className="login" onSubmit={submit}>
-      <h1>SKMI Group</h1>
-      <label>Username<input value={f.username} onChange={e => setF({ ...f, username: e.target.value })} autoFocus /></label>
-      <label>Password<input type="password" value={f.password} onChange={e => setF({ ...f, password: e.target.value })} /></label>
+      <h1>Masuk</h1>
+      <p className="muted login-sub">Gunakan akun portal Anda.</p>
+      <label>Username<input value={f.username} onChange={e => setF({ ...f, username: e.target.value })} autoFocus autoComplete="username" /></label>
+      <label>Password<input type="password" value={f.password} onChange={e => setF({ ...f, password: e.target.value })} autoComplete="current-password" /></label>
       {err && <p className="err">{err}</p>}
-      <button>Masuk</button>
-      <small className="muted">Demo: admin/admin, hrd/hrd, finance/finance, finance2/finance2, ops/ops</small>
+      <button disabled={busy}>{busy ? 'Memeriksa...' : 'Masuk'}</button>
+      <div className="demo">
+        <small className="muted">Akun demo, klik untuk mengisi</small>
+        <div className="demo-list">{DEMO.map(u => <button type="button" key={u} className="ghost xs" onClick={() => setF({ username: u, password: u })}>{u}</button>)}</div>
+      </div>
     </form>
+    </div>
   )
 }
 
@@ -395,25 +457,44 @@ function Picker({ kind, onClose, onRow, onBlock }) {
     </div>
   )
 }
-// Two steps: pick the app the data comes from, then the data. Only apps this account may see are listed.
+// Ambil data satu sumber lewat backend; dipakai blok dan pemilih metrik.
+function useSource(id, periode) {
+  const [st, setSt] = useState({ loading: !!id })
+  useEffect(() => {
+    if (!id) return
+    let live = true
+    setSt({ loading: true })
+    sourceData(id, periode).then(d => live && setSt({ data: d }), e => live && setSt({ error: e.message }))
+    return () => { live = false }
+  }, [id, periode])
+  return st
+}
+
+// Dua langkah: pilih aplikasi/sumber, lalu datanya. Hanya sumber yang boleh dilihat akun ini.
 function MetricSelect({ b, set }) {
-  const user = useContext(UserCtx)
-  const sources = Object.keys(SOURCES).filter(s => canSee(user, s))
-  const [src, setSrc] = useState(METRICS[b.metric]?.source || sources[0] || '')
+  const { sources } = useContext(MetaCtx)
+  const [src, setSrc] = useState(sourceOf(b.metric) || sources[0]?.id || '')
+  const source = sources.find(s => s.id === src)
+  const st = useSource(source ? src : null, PERIODS[src] ? b.periode || 'semua' : undefined)
   if (!sources.length) return <p className="muted">Akun ini belum punya akses ke data aplikasi.</p>
+  const list = source && st.data ? Object.entries(metricsFor(source, st.data)) : []
+  const waiting = source && !st.data && !st.error
   return (
     <div className="metricpick">
       <label>Ambil dari
         <select value={src} onChange={e => setSrc(e.target.value)}>
-          {sources.map(s => <option key={s} value={s}>{SOURCES[s]}</option>)}
+          {!source && <option value="">Pilih sumber data</option>}
+          {sources.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
         </select>
       </label>
-      <label>Data
-        <select value={METRICS[b.metric]?.source === src ? b.metric : ''} onChange={e => { const m = METRICS[e.target.value]; set({ metric: e.target.value, title: m ? m.label : b.title }) }}>
-          <option value="">Pilih data</option>
-          {Object.entries(METRICS).filter(([, m]) => m.source === src).map(([k, m]) => <option key={k} value={k}>{m.label}</option>)}
-        </select>
-      </label>
+      {source && <label>Data
+        {waiting ? <small className="muted">Memuat daftar data...</small>
+          : st.error ? <small className="err">{st.error}</small>
+          : <select value={list.some(([k]) => k === b.metric) ? b.metric : ''} onChange={e => { const m = list.find(([k]) => k === e.target.value)?.[1]; set({ metric: e.target.value, title: m ? m.label : b.title }) }}>
+              <option value="">Pilih data</option>
+              {list.map(([k, m]) => <option key={k} value={k}>{m.label}</option>)}
+            </select>}
+      </label>}
       {PERIODS[src] && <label>Periode
         <select value={b.periode || 'semua'} onChange={e => set({ periode: e.target.value })}>
           {Object.entries(PERIODS[src]).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
@@ -424,35 +505,33 @@ function MetricSelect({ b, set }) {
 }
 
 function DataView({ metric, periode }) {
-  const user = useContext(UserCtx)
-  const m = METRICS[metric]
-  if (!m) return <p className="muted">Belum memilih data. Klik Edit.</p>
-  if (!canSee(user, m.source)) return <p className="muted">Anda tidak punya akses ke data {SOURCES[m.source]}.</p>
-  return <DataLoad m={m} periode={PERIODS[m.source] ? periode || 'semua' : undefined} />
-}
-
-function DataLoad({ m, periode }) {
-  const [res, setRes] = useState(null)
-  useEffect(() => { let on = true; getSummary(m.source, periode).then(r => on && setRes(r)); return () => { on = false } }, [m.source, periode])
-  if (!res) return <div className="dataview"><div className="skeleton" /></div>
-  const d = res.data
-  if (!d) return <p className="muted">Data {SOURCES[m.source]} gagal dimuat ({res.error}). Coba muat ulang halaman.</p>
-  const v = m.get(d)
-  const at = new Date(d.updated_at)
-  // Today: time only, so the footer fits small cards.
-  const when = at.toDateString() === new Date().toDateString() ? at.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }) : at.toLocaleString('id-ID', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
-  const foot = <small className={'datafoot ' + res.state}>
-    {SOURCES[m.source]}{periode ? ', ' + PERIODS[m.source][periode].toLowerCase() : ''}{res.state === 'contoh' ? ', data contoh (belum tersambung)' : res.state === 'lama' ? `, data lama ${when}, sumber sedang tidak bisa diakses` : `, ${when}`}
-  </small>
-  if (m.kind === 'list') return <div className="dataview">{v.length ? <table><thead><tr>{m.cols.map(c => <th key={c}>{c}</th>)}</tr></thead><tbody>{v.map((r, i) => <tr key={i}>{r.map((c, j) => <td key={j}>{c}</td>)}</tr>)}</tbody></table> : <p className="muted">Belum ada data periode ini.</p>}{foot}</div>
-  if (m.kind === 'bars') { const max = Math.max(1, ...v.map(r => r[1])); return <div className="dataview"><div className="bars">{v.map(([l, n]) => <div key={l} className="bar" title={`${l}: ${n >= 1e6 ? rupiah(n) : n}`}><i style={{ height: (n / max * 100) + '%' }} /><span>{l}</span></div>)}</div>{foot}</div> }
-  const big = m.kind === 'currency' ? rupiah(v) : m.kind === 'percent' ? v.toLocaleString('id-ID') + '%' : m.kind === 'ratio' ? <>{v[0]}<small> / {v[1]}</small></> : v
+  const { sources } = useContext(MetaCtx)
+  const source = sources.find(s => s.id === sourceOf(metric))
+  const per = source && PERIODS[source.id] ? periode || 'semua' : undefined
+  const st = useSource(source && metric ? source.id : null, per)
+  if (!metric) return <p className="muted">Belum memilih data. Klik Edit.</p>
+  if (!source) return <p className="muted">Anda tidak punya akses ke data ini, atau sumbernya nonaktif.</p>
+  if (st.error) return <p className="err small">{st.error}</p>
+  // Belum ada data (baru dimuat atau sumber baru diketahui): tampilkan kerangka, jangan hitung apa pun.
+  if (!st.data) return <div className="dataview"><div className="skeleton" /><div className="skeleton short" /></div>
+  const m = evalMetric(metric, source, st.data)
+  if (!m) return <p className="muted">Data ini tidak ada lagi di {source.name}. Pilih ulang lewat Edit.</p>
+  const v = m.value, d = st.data
+  const at = new Date(d.data?.updated_at || d.fetched_at)
+  // Hari ini cukup jam, supaya muat di kartu kecil.
+  const when = isNaN(at) ? '-' : at.toDateString() === new Date().toDateString() ? at.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }) : at.toLocaleString('id-ID', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
+  const state = d.sample ? 'contoh' : d.stale ? 'lama' : 'live'
+  const foot = <small className={'datafoot ' + state} title={state === 'contoh' ? 'Data contoh: alamat atau token sumber ini belum diisi di backend portal.' : d.stale ? 'Data lama: sumber sedang tidak bisa diakses. ' + (d.error || '') : ''}><i className={'dot' + (d.sample ? ' sample' : d.stale ? ' stale' : '')} /><span className="src">{source.name}{per ? ', ' + PERIODS[source.id][per].toLowerCase() : ''}{state === 'contoh' ? ', data contoh' : state === 'lama' ? ', data lama' : ''}, </span>{when}</small>
+  if (m.kind === 'list' && !v.length) return <div className="dataview"><p className="muted">Belum ada data periode ini.</p>{foot}</div>
+  if (m.kind === 'list') return <div className="dataview"><table><thead><tr>{m.cols.map(c => <th key={c}>{c}</th>)}</tr></thead><tbody>{v.map((r, i) => <tr key={i}>{r.map((c, j) => <td key={j}>{c}</td>)}</tr>)}</tbody></table>{foot}</div>
+  if (m.kind === 'bars') { const max = Math.max(1, ...v.map(r => r[1])); return <div className="dataview"><div className="bars">{v.map(([l, n], i) => <div key={l + i} className="bar" title={`${l}: ${fmt(n)}`}><b>{n >= 1e6 ? rupiah(n).replace('Rp ', '') : n}</b><i style={{ height: (n / max * 100) + '%' }} /><span>{l}</span></div>)}</div>{foot}</div> }
+  const big = m.kind === 'currency' ? rupiah(v) : m.kind === 'percent' ? v.toLocaleString('id-ID') + '%' : m.kind === 'ratio' ? <>{v[0]}<small> / {v[1]}</small></> : fmt(v)
   return (
     <div className="dataview">
-      <div className="bignum">{big}</div>
+      <div className="bignum" style={{ '--len': Math.max(4, (m.kind === 'ratio' ? `${v[0]} / ${v[1]}` : String(big)).length) }}>{big}</div>
       {m.kind === 'percent' && <div className="track"><div style={{ width: Math.min(100, v) + '%', background: 'var(--primary)' }} /></div>}
       {m.kind === 'ratio' && <div className="track"><div style={{ width: (v[1] ? v[0] / v[1] * 100 : 0) + '%', background: 'var(--primary)' }} /></div>}
-      {m.sub && <small className="muted">{m.sub(d)}</small>}
+      {m.sub && <small className="muted">{m.sub(d.data)}</small>}
       {foot}
     </div>
   )

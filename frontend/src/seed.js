@@ -108,14 +108,7 @@ const admin = () => [
   ]),
 ]
 export const SEED = {
-  users: [
-    { id: 'u1', name: 'Admin', username: 'admin', password: 'admin', division: 'Semua divisi', admin: true },
-    { id: 'u2', name: 'Rina', username: 'hrd', password: 'hrd', division: 'HRD GA' },
-    { id: 'u3', name: 'Budi', username: 'finance', password: 'finance', division: 'Finance' },
-    { id: 'u5', name: 'Dewi', username: 'finance2', password: 'finance2', division: 'Finance' },
-    { id: 'u6', name: 'Agus', username: 'finance3', password: 'finance3', division: 'Finance' },
-    { id: 'u4', name: 'Sari', username: 'ops', password: 'ops', division: 'Operasional' },
-  ],
+  // Akun ada di backend portal (backend/); id di sini sama dengan id akun demo di sana.
   // { [userId]: menus[] }, every account owns its own menus, sub menus and canvas
   spaces: { u1: admin(), u2: hrd(), u3: finance('Budi'), u5: finance('Dewi'), u6: [], u4: ops() },
 }

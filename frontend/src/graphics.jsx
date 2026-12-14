@@ -5,7 +5,7 @@ export const COLS = 24
 export const SWATCHES = [
   { name: 'Putih', bg: '#ffffff', fg: '#0f172a' },
   { name: 'Abu', bg: '#f1f5f9', fg: '#0f172a' },
-  { name: 'Biru', bg: '#1d4ed8', fg: '#ffffff' },
+  { name: 'Biru', bg: '#30419b', fg: '#ffffff' },
   { name: 'Navy', bg: '#0d3b66', fg: '#ffffff' },
   { name: 'Oranye', bg: '#f26b3a', fg: '#ffffff' },
   { name: 'Hijau', bg: '#15803d', fg: '#ffffff' },
@@ -72,7 +72,7 @@ export const TEMPLATES = {
     box(14, 19, 10, 7, 'Revenue Streams', 'Dari mana pemasukan datang?', 'money'),
   ]},
   kpi: { label: 'Ringkasan 4 angka', blocks: [
-    t('heading', 0, 0, 6, 6, { text: 'Rp 1,84 M', caption: 'Pemasukan', bg: '#1d4ed8', fg: '#ffffff', size: 'm', frameless: true }),
+    t('heading', 0, 0, 6, 6, { text: 'Rp 1,84 M', caption: 'Pemasukan', bg: '#30419b', fg: '#ffffff', size: 'm', frameless: true }),
     t('heading', 6, 0, 6, 6, { text: 'Rp 1,21 M', caption: 'Pengeluaran', bg: '#0d3b66', fg: '#ffffff', size: 'm', frameless: true }),
     t('heading', 12, 0, 6, 6, { text: '6', caption: 'Invoice terbuka', bg: '#fef3c7', fg: '#78350f', size: 'm', frameless: true }),
     t('heading', 18, 0, 6, 6, { text: '25', caption: 'Tanggal closing', bg: '#f1f5f9', fg: '#0f172a', size: 'm', frameless: true }),

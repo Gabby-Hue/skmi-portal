@@ -15,7 +15,7 @@ Target fase ini: **dashboard portal menampilkan data dari 3 ekosistem**.
 | E-Presensi | Express + MySQL | VPS (PM2 + Nginx) | `GET /api/portal/summary` | Live di VPS |
 | Sistem Marketing | Laravel + MySQL | cPanel (marketing.cakralab.my.id) | `GET /api/portal/summary` | Live di server |
 | Quotation | Laravel + MySQL | cPanel | `GET /api/portal/summary` | Terpasang di server; subdomain API belum punya DNS publik |
-| Backend portal | Laravel (rencana) | cPanel | memanggil 3 endpoint di atas | Belum dibuat |
+| Backend portal | Laravel 12 (`backend/`) | cPanel | memanggil 3 endpoint di atas + sumber tambahan | Selesai di lokal, belum dipasang |
 
 Selesai berarti: login sebagai HRD melihat data presensi asli, Finance melihat data marketing dan quotation asli, admin melihat semuanya, tanpa data contoh.
 
@@ -24,7 +24,8 @@ Di luar scope fase ini: menulis data balik ke aplikasi lain, notifikasi, single 
 ## Struktur
 
 ```
-frontend/   React 19 + Vite, prototype portal (data di localStorage)
+frontend/   React 19 + Vite, portal (susunan menu masih di localStorage)
+backend/    Laravel 12: login, pengguna & akses, sumber data, proxy ke endpoint (lihat backend/README.md)
 docs/       kontrak-endpoint.md: format JSON tiap endpoint ringkasan
 deploy/     paket siap upload per aplikasi + CARA-PASANG.txt
 ```
@@ -32,6 +33,11 @@ deploy/     paket siap upload per aplikasi + CARA-PASANG.txt
 ## Menjalankan
 
 ```
+cd backend
+cp .env.example .env        # isi MARKETING_URL/TOKEN dst. bila ingin data asli
+php artisan key:generate
+php artisan serve --port=8010
+
 cd frontend
 npm install
 npm run dev -- --port 5181

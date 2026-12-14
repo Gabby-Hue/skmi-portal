@@ -1,0 +1,327 @@
+// Halaman pengaturan: Kelola menu (semua akun), Sumber data dan Pengguna & akses (admin, lewat backend portal).
+// shortcut: susunan menu masih di localStorage; sumber data, pengguna, dan akses sudah di backend.
+import { useCallback, useEffect, useState } from 'react'
+import { Icon } from './graphics'
+import { metricsFor } from './connectors'
+import { api } from './api'
+
+const uid = () => Math.random().toString(36).slice(2, 9)
+const swap = (arr, i, j) => { if (j < 0 || j >= arr.length) return; [arr[i], arr[j]] = [arr[j], arr[i]] }
+
+export const SYS_PAGES = {
+  menu: { title: 'Kelola menu', icon: 't_grid', admin: false },
+  sources: { title: 'Sumber data', icon: 'chart', admin: true },
+  users: { title: 'Pengguna & akses', icon: 'users', admin: true },
+}
+
+function Head({ title, sub, children }) {
+  return (
+    <div className="pagehead">
+      <div><nav className="crumb" aria-label="Lokasi"><span>Pengaturan</span></nav><h1>{title}</h1>{sub && <p className="muted set-sub">{sub}</p>}</div>
+      {children}
+    </div>
+  )
+}
+
+function Name({ value, onSave, label }) {
+  const [v, setV] = useState(value)
+  const done = () => { const t = v.trim(); t && t !== value ? onSave(t) : setV(value) }
+  return <input className="set-name" aria-label={label} value={v} onChange={e => setV(e.target.value)} onBlur={done} onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); if (e.key === 'Escape') { setV(value); e.currentTarget.blur() } }} />
+}
+
+function IconBtn({ icon, label, onClick, disabled, danger }) {
+  return <button className={'ghost xs iconbtn' + (danger ? ' danger' : '')} title={label} aria-label={label} disabled={disabled} onClick={onClick}>{icon}</button>
+}
+const UP = <span className="arw up" aria-hidden="true" />, DOWN = <span className="arw" aria-hidden="true" />
+
+/* ---------- Kelola menu ---------- */
+export function MenuManager({ menus, save, ask, go, canEdit, ownerName }) {
+  const [newMenu, setNewMenu] = useState('')
+  const blocksOf = p => (p.blocks || []).filter(b => b.type !== 'empty').length
+  const addMenu = e => { e.preventDefault(); const t = newMenu.trim(); if (!t) return; save(ms => ms.push({ id: uid(), title: t, pages: [], blocks: [{ id: uid(), type: 'shortcuts', x: 0, y: 0, w: 24, h: 6, title: 'Sub menu' }] })); setNewMenu('') }
+  return (
+    <>
+      <Head title="Kelola menu" sub={canEdit ? 'Urutkan, ganti nama, pindahkan sub menu, atau jadikan sub menu sebagai menu sendiri.' : `Menu milik ${ownerName}. Hanya pemilik akun yang bisa mengubah.`} />
+      <div className="set-card">
+        {!menus.length && <p className="muted">Belum ada menu.</p>}
+        <ol className="mtree">
+          {menus.map((m, i) => (
+            <li key={m.id}>
+              <div className="mrow is-menu">
+                <Icon name="t_grid" className="mrow-ico" />
+                {canEdit ? <Name value={m.title} label="Nama menu" onSave={t => save(ms => { ms[i].title = t })} /> : <b>{m.title}</b>}
+                <small className="muted mrow-meta">{m.pages.length} sub menu</small>
+                <span className="mrow-acts">
+                  <button className="ghost xs" onClick={() => go(m.id)}>Buka</button>
+                  {canEdit && <>
+                    <IconBtn icon={UP} label="Naikkan" disabled={i === 0} onClick={() => save(ms => swap(ms, i, i - 1))} />
+                    <IconBtn icon={DOWN} label="Turunkan" disabled={i === menus.length - 1} onClick={() => save(ms => swap(ms, i, i + 1))} />
+                    {!m.pages.length && menus.length > 1 && <select className="xs" value="" aria-label="Jadikan sub menu dari" onChange={e => { const to = e.target.value; to && save(ms => { const [x] = ms.splice(ms.findIndex(q => q.id === m.id), 1); ms.find(q => q.id === to).pages.push({ id: x.id, title: x.title, blocks: x.blocks.filter(b => b.type !== 'shortcuts') }) }) }}>
+                      <option value="">Jadikan sub menu dari</option>
+                      {menus.filter(q => q.id !== m.id).map(q => <option key={q.id} value={q.id}>{q.title}</option>)}
+                    </select>}
+                    <IconBtn icon="×" danger label={'Hapus ' + m.title} onClick={() => ask(`Hapus menu ${m.title}?`, 'Semua sub menu dan isinya ikut terhapus.', () => save(ms => ms.splice(ms.findIndex(q => q.id === m.id), 1)))} />
+                  </>}
+                </span>
+              </div>
+              {m.pages.length > 0 && <ol className="mtree sub">
+                {m.pages.map((p, j) => (
+                  <li key={p.id}><div className="mrow">
+                    <span className="mrow-dot" aria-hidden="true" />
+                    {canEdit ? <Name value={p.title} label="Nama sub menu" onSave={t => save(ms => { ms[i].pages[j].title = t })} /> : <span>{p.title}</span>}
+                    <small className="muted mrow-meta">{blocksOf(p)} blok</small>
+                    <span className="mrow-acts">
+                      <button className="ghost xs" onClick={() => go(p.id)}>Buka</button>
+                      {canEdit && <>
+                        <IconBtn icon={UP} label="Naikkan" disabled={j === 0} onClick={() => save(ms => swap(ms[i].pages, j, j - 1))} />
+                        <IconBtn icon={DOWN} label="Turunkan" disabled={j === m.pages.length - 1} onClick={() => save(ms => swap(ms[i].pages, j, j + 1))} />
+                        <select className="xs" value="" aria-label="Pindahkan" onChange={e => { const to = e.target.value; if (!to) return; save(ms => { const [x] = ms[i].pages.splice(j, 1); if (to === '__menu') ms.splice(i + 1, 0, { id: x.id, title: x.title, pages: [], blocks: x.blocks || [] }); else ms.find(q => q.id === to).pages.push(x) }) }}>
+                          <option value="">Pindahkan</option>
+                          <option value="__menu">Jadikan menu sendiri</option>
+                          {menus.filter(q => q.id !== m.id).map(q => <option key={q.id} value={q.id}>Ke {q.title}</option>)}
+                        </select>
+                        <IconBtn icon="×" danger label={'Hapus ' + p.title} onClick={() => ask(`Hapus ${p.title}?`, 'Semua blok di halaman ini ikut terhapus.', () => save(ms => { ms[i].pages = ms[i].pages.filter(q => q.id !== p.id) }))} />
+                      </>}
+                    </span>
+                  </div></li>
+                ))}
+              </ol>}
+            </li>
+          ))}
+        </ol>
+        {canEdit && <form className="set-add" onSubmit={addMenu}>
+          <input placeholder="Nama menu baru, misal Keuangan" value={newMenu} onChange={e => setNewMenu(e.target.value)} />
+          <button disabled={!newMenu.trim()}>Tambah menu</button>
+        </form>}
+      </div>
+    </>
+  )
+}
+
+/* ---------- Sumber data ---------- */
+const TYPE_ICON = { skmi: 'building', json_api: 't_embed', google_sheet: 't_table', csv_url: 'doc' }
+const TYPE_HINT = {
+  skmi: 'Endpoint ringkasan aplikasi SKMI (GET, header X-Portal-Token). Lihat docs/kontrak-endpoint.md.',
+  json_api: 'Alamat API yang membalas daftar data JSON. Header seperti Authorization disimpan terenkripsi di server.',
+  google_sheet: 'Link Google Sheets biasa. Sheet harus dibagikan "Siapa saja yang memiliki link".',
+  csv_url: 'Alamat file CSV. Baris pertama dipakai sebagai nama kolom.',
+}
+const blankSource = { name: '', type: 'google_sheet', url: '', token: '', clear_token: false, headers: [], data_path: '', refresh_minutes: 5, enabled: true }
+
+function useLoad(fn) {
+  const [st, setSt] = useState({ loading: true })
+  const reload = useCallback(() => fn().then(d => setSt({ data: d }), e => setSt({ error: e.message })), [fn])
+  useEffect(() => { reload() }, [reload])
+  return [st, reload]
+}
+const loadSources = () => api('/sources')
+const loadUsers = () => api('/users')
+
+export function SourcesPage({ ask, goUsers, onChanged }) {
+  const [st, reload] = useLoad(loadSources)
+  const [form, setForm] = useState(null) // null | { ...source fields, id? }
+  const [checks, setChecks] = useState({}) // hasil tes per sumber
+  const done = () => { reload(); onChanged() }
+  const check = async s => {
+    setChecks(c => ({ ...c, [s.id]: { busy: true } }))
+    try { const r = await api(`/sources/${s.id}/refresh`, { method: 'POST' }); setChecks(c => ({ ...c, [s.id]: { ok: true, r } })); onChanged() }
+    catch (e) { setChecks(c => ({ ...c, [s.id]: { err: e.message } })) }
+  }
+  if (st.loading) return <><Head title="Sumber data" /><div className="set-card"><div className="skeleton" /></div></>
+  if (st.error) return <><Head title="Sumber data" /><p className="err">{st.error}</p></>
+  const { sources, types } = st.data
+  return (
+    <>
+      <Head title="Sumber data" sub="E-Presensi, Sistem Marketing, dan Quotation dipasang dari kode (backend/.env). Sumber lain seperti Google Sheets, CSV, atau API bisa ditambah di sini; token dan header rahasianya tersimpan terenkripsi di server.">
+        <button onClick={() => setForm({ ...blankSource })}><Icon name="t_grid" className="btnico" />Tambah sumber</button>
+      </Head>
+      <div className="set-grid">
+        {sources.map(s => {
+          const c = checks[s.id]
+          return (
+            <section key={s.id} className={'set-card src' + (s.enabled ? '' : ' off')}>
+              <div className="src-head">
+                <span className="src-ico"><Icon name={TYPE_ICON[s.type] || 'chart'} /></span>
+                <div><h2>{s.name}</h2><small className="muted">{types[s.type]}{s.note ? ' · ' + s.note : ''}</small></div>
+                {s.builtin ? <span className="tag">Dari kode</span> : <label className="switch" title={s.enabled ? 'Aktif' : 'Nonaktif'}>
+                  <input type="checkbox" checked={s.enabled} onChange={async e => { await api(`/sources/${s.id}`, { method: 'PUT', body: { ...s, token: '', headers: s.headers.map(h => ({ name: h.name })), enabled: e.target.checked } }); done() }} /><i aria-hidden="true" />
+                  <span className="sr">Aktifkan {s.name}</span>
+                </label>}
+              </div>
+              <div className="src-stats">
+                <div><small className="muted">Status</small><b>{!s.enabled ? <span className="chip bad">Nonaktif</span> : s.type === 'skmi' && !s.url ? <span className="chip warn">Data contoh</span> : s.type === 'skmi' && !s.has_token ? <span className="chip bad">Token kosong</span> : <span className="chip ok">Tersambung</span>}</b></div>
+                <div><small className="muted">Segarkan</small><b>{s.refresh_minutes} mnt</b></div>
+                <div><small className="muted">Akses</small><b>{s.access.length ? s.access.length + ' divisi' : 'Admin'}</b></div>
+              </div>
+              <div className="field"><span>Alamat</span>
+                <small className="muted src-url">{s.url || (s.builtin ? 'Belum diisi, memakai data contoh' : '-')}</small>
+                {s.builtin && <small className="muted">Diatur di <code>backend/.env</code>: <code>{s.env}</code></small>}
+                {s.pack && <small className="muted">Paket endpoint: <code>{s.pack}</code></small>}
+              </div>
+              <div className="field"><span>Boleh dilihat divisi</span>
+                <div className="tags">{s.access.length ? s.access.map(v => <span key={v} className="tag">{v}</span>) : <span className="muted">Hanya admin</span>}
+                  <button className="link" onClick={goUsers}>Atur akses</button></div>
+              </div>
+              <div className="src-foot">
+                <button className="ghost" disabled={c?.busy} onClick={() => check(s)}>{c?.busy ? 'Mengambil...' : 'Ambil data sekarang'}</button>
+                {!s.builtin && <button className="ghost" onClick={() => setForm({ ...blankSource, ...s, token: '', clear_token: false, headers: s.headers.map(h => ({ name: h.name, value: '', has_value: h.has_value })), data_path: s.data_path || '' })}>Ubah</button>}
+                {!s.builtin && <button className="ghost danger" onClick={() => ask(`Hapus sumber ${s.name}?`, 'Blok yang memakai sumber ini akan kosong.', async () => { await api(`/sources/${s.id}`, { method: 'DELETE' }); done() })}>Hapus</button>}
+              </div>
+              {c?.ok && <small className="ok-text">Berhasil{c.r.sample ? ' (data contoh)' : ''}{c.r.total_rows ? `, ${c.r.total_rows} baris` : ''}.</small>}
+              {c?.err && <small className="err">{c.err}</small>}
+            </section>
+          )
+        })}
+      </div>
+      {form && <SourceForm init={form} types={types} onClose={() => setForm(null)} onSaved={() => { setForm(null); done() }} />}
+    </>
+  )
+}
+
+function SourceForm({ init, types, onClose, onSaved }) {
+  const [f, setF] = useState(init), [err, setErr] = useState(''), [busy, setBusy] = useState(''), [test, setTest] = useState(null)
+  useEffect(() => { const k = e => e.key === 'Escape' && onClose(); addEventListener('keydown', k); return () => removeEventListener('keydown', k) }, [onClose])
+  const set = patch => { setF(x => ({ ...x, ...patch })); setTest(null) }
+  const body = () => ({ ...f, id: f.id, headers: f.type === 'json_api' ? f.headers.filter(h => h.name.trim()) : [], refresh_minutes: Number(f.refresh_minutes) || 5 })
+  const run = async kind => {
+    setErr(''); setBusy(kind)
+    try {
+      if (kind === 'test') setTest(await api('/sources/test', { method: 'POST', body: body() }))
+      else { await api(f.id ? `/sources/${f.id}` : '/sources', { method: f.id ? 'PUT' : 'POST', body: body() }); onSaved() }
+    } catch (e) { setErr(e.message) } finally { setBusy('') }
+  }
+  const preview = test && metricsFor({ id: 'x', kind: test.kind }, test)
+  return (
+    <div className="backdrop" onClick={onClose}>
+      <form className="picker srcform" role="dialog" aria-modal="true" aria-labelledby="sf-t" onClick={e => e.stopPropagation()} onSubmit={e => { e.preventDefault(); run('save') }}>
+        <div className="picker-head"><h2 id="sf-t">{f.id ? 'Ubah sumber data' : 'Tambah sumber data'}</h2><button type="button" className="ghost xs" onClick={onClose}>Tutup</button></div>
+        {!f.builtin && <div className="typegrid" role="radiogroup" aria-label="Jenis sumber">
+          {Object.entries(types).map(([k, l]) => <button type="button" key={k} role="radio" aria-checked={f.type === k} className={'typeopt' + (f.type === k ? ' on' : '')} onClick={() => set({ type: k })}><Icon name={TYPE_ICON[k]} />{l}</button>)}
+        </div>}
+        <p className="muted set-sub">{TYPE_HINT[f.type]}</p>
+        <label className="field">Nama<input required value={f.name} onChange={e => set({ name: e.target.value })} placeholder="Misal Quotation, Rekap Penjualan" /></label>
+        <label className="field">{f.type === 'google_sheet' ? 'Link Google Sheets' : 'Alamat (URL)'}
+          <input value={f.url} onChange={e => set({ url: e.target.value })} required={!f.builtin} placeholder={f.type === 'skmi' ? 'https://api-aplikasi.domain.com/api/portal/summary' : f.type === 'google_sheet' ? 'https://docs.google.com/spreadsheets/d/...' : 'https://...'} />
+          {f.builtin && <small className="muted">Kosongkan untuk tetap memakai data contoh.</small>}
+        </label>
+        {f.type === 'skmi' && <label className="field">Token portal (X-Portal-Token)
+          <input type="password" autoComplete="new-password" value={f.token} onChange={e => set({ token: e.target.value, clear_token: false })} placeholder={f.has_token ? 'Tersimpan. Isi hanya untuk mengganti.' : 'Sama dengan PORTAL_TOKEN di .env aplikasi sumber'} />
+          {f.has_token && <span className="check"><input type="checkbox" checked={f.clear_token} onChange={e => set({ clear_token: e.target.checked, token: '' })} />Hapus token tersimpan</span>}
+        </label>}
+        {f.type === 'json_api' && <>
+          <div className="field"><span>Header (opsional)</span>
+            {f.headers.map((h, i) => <div key={i} className="hdrrow">
+              <input placeholder="Nama, misal Authorization" value={h.name} onChange={e => set({ headers: f.headers.map((x, j) => j === i ? { ...x, name: e.target.value } : x) })} />
+              <input type="password" autoComplete="new-password" placeholder={h.has_value ? 'Tersimpan' : 'Nilai'} value={h.value} onChange={e => set({ headers: f.headers.map((x, j) => j === i ? { ...x, value: e.target.value } : x) })} />
+              <button type="button" className="ghost xs iconbtn danger" aria-label="Hapus header" onClick={() => set({ headers: f.headers.filter((_, j) => j !== i) })}>×</button>
+            </div>)}
+            <button type="button" className="link" onClick={() => set({ headers: [...f.headers, { name: '', value: '' }] })}>+ Tambah header</button>
+          </div>
+          <label className="field">Lokasi data (opsional)<input value={f.data_path} onChange={e => set({ data_path: e.target.value })} placeholder="Misal data.items" /></label>
+        </>}
+        <label className="field narrow">Segarkan tiap (menit)<input type="number" min="1" max="1440" value={f.refresh_minutes} onChange={e => set({ refresh_minutes: e.target.value })} /></label>
+        {test && <div className="testres">
+          <b className="ok-text">Koneksi berhasil{test.sample ? ' (data contoh)' : ''}.</b>
+          {test.kind === 'rows' ? <small className="muted">{test.total_rows} baris, kolom: {test.columns.join(', ')}</small> : <small className="muted">Isi: {Object.keys(test.data || {}).join(', ')}</small>}
+          <small className="muted">Data yang bisa dipilih di blok: {Object.values(preview).map(m => m.label).join(', ') || 'belum ada angka'}</small>
+        </div>}
+        {err && <p className="err">{err}</p>}
+        <div className="dialog-acts">
+          <button type="button" className="ghost" disabled={!!busy} onClick={() => run('test')}>{busy === 'test' ? 'Menguji...' : 'Tes koneksi'}</button>
+          <button disabled={!!busy}>{busy === 'save' ? 'Menyimpan...' : 'Simpan'}</button>
+        </div>
+      </form>
+    </div>
+  )
+}
+
+/* ---------- Pengguna & akses ---------- */
+export function UsersPage({ me, ask, onChanged, onDeleted }) {
+  const [st, reload] = useLoad(loadUsers)
+  const [srcs] = useLoad(loadSources)
+  const empty = { name: '', username: '', password: '', division: '' }
+  const [f, setF] = useState(empty), [err, setErr] = useState(''), [pw, setPw] = useState(null), [newDiv, setNewDiv] = useState(''), [busy, setBusy] = useState(false)
+  const call = async (fn, self = false) => {
+    setErr(''); setBusy(true)
+    try { await fn(); const r = await loadUsers(); onChanged(r.users, self); await reload() } catch (e) { setErr(e.message) } finally { setBusy(false) }
+  }
+  if (st.loading || srcs.loading) return <><Head title="Pengguna & akses" /><div className="set-card"><div className="skeleton" /></div></>
+  if (st.error) return <><Head title="Pengguna & akses" /><p className="err">{st.error}</p></>
+  const { users, divisions, access } = st.data
+  const sources = srcs.data?.sources || []
+  const saveAccess = (divs, acc) => call(() => api('/access', { method: 'PUT', body: { divisions: divs, access: acc } }))
+  const toggleAccess = (src, div) => { const cur = access[src] || []; saveAccess(divisions, { ...access, [src]: cur.includes(div) ? cur.filter(x => x !== div) : [...cur, div] }) }
+  const setUser = (id, patch) => call(() => api(`/users/${id}`, { method: 'PUT', body: patch }), id === me.id)
+  const add = e => {
+    e.preventDefault()
+    const v = { name: f.name.trim(), username: f.username.trim().toLowerCase(), password: f.password, division: f.division }
+    if (!v.name || !v.username || !v.password || !v.division) return setErr('Lengkapi nama, username, password, dan divisi.')
+    call(async () => { await api('/users', { method: 'POST', body: v }); setF(empty) })
+  }
+  const addDiv = e => { e.preventDefault(); const t = newDiv.trim(); if (t && !divisions.includes(t)) saveAccess([...divisions, t], access); setNewDiv('') }
+  const used = div => users.some(u => !u.admin && u.division === div)
+  return (
+    <>
+      <Head title="Pengguna & akses" sub="Akun portal, divisinya, dan data aplikasi yang boleh dilihat tiap divisi. Admin selalu melihat semua. Aturan ini diterapkan oleh backend portal." />
+      {err && <p className="err set-err" role="alert">{err}</p>}
+      <section className="set-card" aria-busy={busy}>
+        <h2 className="set-h">Pengguna <small className="muted">{users.length} akun</small></h2>
+        <div className="table-scroll"><table className="set-table users">
+          <thead><tr><th>Nama</th><th>Username</th><th>Divisi</th><th>Peran</th><th>Bisa lihat</th><th /></tr></thead>
+          <tbody>{users.map(u => {
+            const self = u.id === me.id
+            const sees = u.admin ? ['Semua'] : sources.filter(s => access[s.id]?.includes(u.division)).map(s => s.name)
+            return (
+              <tr key={u.id}>
+                <td><span className="uname"><span className="avatar sm" aria-hidden="true">{u.name.slice(0, 1).toUpperCase()}</span><Name value={u.name} label="Nama" onSave={t => setUser(u.id, { name: t })} /></span></td>
+                <td><code>{u.username}</code></td>
+                <td>{u.admin ? <span className="muted">Semua divisi</span> : <select className="xs" value={u.division} aria-label="Divisi" onChange={e => setUser(u.id, { division: e.target.value })}>{divisions.map(v => <option key={v}>{v}</option>)}</select>}</td>
+                <td><span className="seg">
+                  <button className={u.admin ? '' : 'on'} disabled={self || busy} onClick={() => setUser(u.id, { admin: false, division: divisions.includes(u.division) ? u.division : divisions[0] })}>Pengguna</button>
+                  <button className={u.admin ? 'on' : ''} disabled={self || busy} onClick={() => setUser(u.id, { admin: true })}>Admin</button>
+                </span></td>
+                <td>{sees.length ? sees.map(s => <span key={s} className="tag">{s}</span>) : <span className="muted">Tidak ada</span>}</td>
+                <td className="acts">
+                  {pw?.id === u.id
+                    ? <form className="pwform" onSubmit={e => { e.preventDefault(); if (pw.v.length >= 6) { setUser(u.id, { password: pw.v }); setPw(null) } }}>
+                        <input autoFocus type="password" autoComplete="new-password" placeholder="Min. 6 karakter" value={pw.v} onChange={e => setPw({ id: u.id, v: e.target.value })} onKeyDown={e => e.key === 'Escape' && setPw(null)} />
+                        <button className="xs" disabled={pw.v.length < 6}>Simpan</button><button type="button" className="ghost xs" onClick={() => setPw(null)}>Batal</button>
+                      </form>
+                    : <><button className="ghost xs" onClick={() => setPw({ id: u.id, v: '' })}>Ganti password</button>
+                      <button className="ghost xs danger" disabled={self} title={self ? 'Tidak bisa menghapus akun sendiri' : ''} onClick={() => ask(`Hapus akun ${u.name}?`, 'Akun dan seluruh menu portal miliknya ikut terhapus.', () => call(async () => { await api(`/users/${u.id}`, { method: 'DELETE' }); onDeleted(u.id) }))}>Hapus</button></>}
+                </td>
+              </tr>
+            )
+          })}</tbody>
+        </table></div>
+        <form className="set-add grid" onSubmit={add}>
+          <input placeholder="Nama" value={f.name} onChange={e => setF({ ...f, name: e.target.value })} />
+          <input placeholder="Username" value={f.username} onChange={e => setF({ ...f, username: e.target.value })} autoComplete="off" />
+          <input placeholder="Password (min. 6)" type="password" value={f.password} onChange={e => setF({ ...f, password: e.target.value })} autoComplete="new-password" />
+          <select value={f.division} onChange={e => setF({ ...f, division: e.target.value })} aria-label="Divisi"><option value="">Divisi</option>{divisions.map(v => <option key={v}>{v}</option>)}</select>
+          <button disabled={busy}>Tambah pengguna</button>
+        </form>
+      </section>
+
+      <section className="set-card">
+        <h2 className="set-h">Akses data per divisi</h2>
+        <p className="muted set-sub">Centang sumber data yang boleh dipilih dan dilihat tiap divisi di blok Data aplikasi.</p>
+        <div className="table-scroll"><table className="set-table matrix">
+          <thead><tr><th>Divisi</th>{sources.map(s => <th key={s.id}>{s.name}</th>)}<th>Pengguna</th><th /></tr></thead>
+          <tbody>{divisions.map(div => (
+            <tr key={div}>
+              <td><b>{div}</b></td>
+              {sources.map(s => <td key={s.id}><label className="switch"><input type="checkbox" disabled={busy} checked={!!access[s.id]?.includes(div)} onChange={() => toggleAccess(s.id, div)} /><i aria-hidden="true" /><span className="sr">{s.name} untuk {div}</span></label></td>)}
+              <td>{users.filter(u => !u.admin && u.division === div).length}</td>
+              <td className="acts"><button className="ghost xs danger" disabled={used(div) || busy} title={used(div) ? 'Masih dipakai pengguna' : ''} onClick={() => ask(`Hapus divisi ${div}?`, 'Akses data untuk divisi ini ikut dihapus.', () => saveAccess(divisions.filter(x => x !== div), Object.fromEntries(Object.entries(access).map(([k, v]) => [k, v.filter(x => x !== div)]))))}>Hapus</button></td>
+            </tr>
+          ))}</tbody>
+        </table></div>
+        <form className="set-add" onSubmit={addDiv}>
+          <input placeholder="Divisi baru, misal Marketing" value={newDiv} onChange={e => setNewDiv(e.target.value)} />
+          <button disabled={!newDiv.trim() || busy}>Tambah divisi</button>
+        </form>
+      </section>
+    </>
+  )
+}
