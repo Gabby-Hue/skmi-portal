@@ -95,7 +95,7 @@ class SourceFetcher
     private function cacheKey(array $source): string
     {
         // Konfigurasi ikut di-hash supaya mengubah URL langsung memakai data baru.
-        $sig = md5(json_encode([$source['type'] ?? null, $source['url'] ?? null, $source['token'] ?? null, $source['token_plain'] ?? null, $source['data_path'] ?? null, $source['headers'] ?? []]));
+        $sig = md5(json_encode([$source['type'] ?? null, $source['url'] ?? null, $source['token'] ?? null, $source['data_path'] ?? null, $source['headers'] ?? []]));
 
         return 'portal:src:'.$source['id'].':'.$sig;
     }
@@ -113,9 +113,9 @@ class SourceFetcher
     /** Endpoint ringkasan aplikasi SKMI: GET + X-Portal-Token, balasan objek JSON (lihat docs/kontrak-endpoint.md). */
     private function fromSkmi(array $source): array
     {
-        $url = (string) $source['url'];
+        $url = self::summaryUrl((string) $source['url']);
         $this->assertHttpUrl($url);
-        $token = (string) ($source['token_plain'] ?? '') ?: Repo::decrypt($source['token'] ?? null);
+        $token = Repo::decrypt($source['token'] ?? null);
         if ($token === '') {
             throw new RuntimeException('Token portal belum diisi');
         }
@@ -304,11 +304,31 @@ class SourceFetcher
         return $out;
     }
 
+    /** Admin boleh mengisi alamat dasar aplikasi saja (https://api-x.domain); jalur ringkasan ditambahkan otomatis. */
+    public static function summaryUrl(string $url): string
+    {
+        $url = trim($url);
+        $path = (string) parse_url($url, PHP_URL_PATH);
+
+        return $path === '' || $path === '/' ? rtrim($url, '/').'/api/portal/summary' : $url;
+    }
+
     private function assertHttpUrl(string $url): void
     {
         $scheme = strtolower((string) parse_url($url, PHP_URL_SCHEME));
         if (! in_array($scheme, ['http', 'https'], true)) {
             throw new RuntimeException('URL harus diawali http:// atau https://');
+        }
+        if (config('portal.allow_private_urls')) {
+            return;
+        }
+        $host = strtolower(trim((string) parse_url($url, PHP_URL_HOST), '[]'));
+        // Nama host diterjemahkan dulu ke IP, supaya nama yang mengarah ke jaringan internal juga tertolak.
+        $ips = filter_var($host, FILTER_VALIDATE_IP) ? [$host] : (gethostbynamel($host) ?: []);
+        $internal = $host === 'localhost' || str_ends_with($host, '.localhost') || str_ends_with($host, '.local')
+            || array_filter($ips, fn ($ip) => ! filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE));
+        if ($internal) {
+            throw new RuntimeException('Alamat jaringan internal tidak diizinkan. Pakai alamat publik aplikasinya.');
         }
     }
 }

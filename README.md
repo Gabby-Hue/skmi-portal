@@ -40,7 +40,7 @@ npm start
 
 Skrip otomatis menginstal dependency yang belum ada, membuat `.env` + SQLite database lokal kalau belum ada, menjalankan migrasi & data awal, lalu menyalakan backend (`http://127.0.0.1:8010`) dan frontend (`http://localhost:5181`).
 
-Backend butuh PHP 8.3 ke atas. Kalau `php` di PATH lebih lama, tunjuk PHP lain: `PHP_BIN=D:/php84/php.exe npm start`. Untuk data asli, isi `*_URL` dan `*_TOKEN` di `backend/.env`.
+Backend butuh PHP 8.3 ke atas. Kalau `php` di PATH lebih lama, tunjuk PHP lain: `PHP_BIN=D:/php84/php.exe npm start`. Untuk data asli, login sebagai admin lalu buka Pengaturan > Sumber data, klik Sambungkan pada tiap aplikasi dan isi alamat API serta tokennya.
 
 Akun demo: `admin/admin`, `hrd/hrd`, `finance/finance`, `finance2/finance2`, `finance3/finance3`, `ops/ops`.
 

@@ -63,30 +63,31 @@ class SourceController extends Controller
     {
         $old = Repo::findSource($id);
         abort_if(! $old, 404, 'Sumber data tidak ditemukan.');
-        abort_if($old['builtin'] ?? false, 422, 'Sumber bawaan diatur dari .env backend ('.($old['env'] ?? '').').');
         $data = $this->validated($request, $old);
 
-        $source = Store::update('sources', function (array $sources) use ($id, $data) {
+        Store::update('sources', function (array $sources) use ($id, $data) {
             foreach ($sources as &$s) {
                 if ($s['id'] === $id) {
                     $s = array_merge($s, $data);
 
-                    return [$sources, $s];
+                    return [$sources, true];
                 }
             }
+            // Sumber bawaan yang baru pertama kali diisi belum punya baris tersimpan.
+            $sources[] = ['id' => $id] + $data;
 
-            return [$sources, null];
+            return [$sources, true];
         });
         $fetcher->forget($old);
 
-        return ['source' => Repo::publicSource($source, true)];
+        return ['source' => Repo::publicSource(Repo::findSource($id), true)];
     }
 
     public function destroy(string $id)
     {
         $s = Repo::findSource($id);
         abort_if(! $s, 404, 'Sumber data tidak ditemukan.');
-        abort_if($s['builtin'] ?? false, 422, 'Sumber bawaan diatur dari kode, tidak bisa dihapus dari sini.');
+        abort_if($s['builtin'] ?? false, 422, 'Sumber bawaan tidak bisa dihapus karena dipakai dashboard. Kosongkan alamatnya atau nonaktifkan.');
 
         Store::update('sources', fn ($all) => [array_values(array_filter($all, fn ($x) => $x['id'] !== $id)), true]);
         Store::update('settings', function ($st) use ($id) {
@@ -102,7 +103,6 @@ class SourceController extends Controller
     public function test(Request $request, SourceFetcher $fetcher)
     {
         $old = $request->filled('id') ? Repo::findSource((string) $request->input('id')) : null;
-        abort_if($old['builtin'] ?? false, 422, 'Sumber bawaan diuji lewat tombol "Ambil data sekarang".');
         $data = $this->validated($request, $old) + ['id' => $old['id'] ?? 'test', 'builtin' => $old['builtin'] ?? false];
 
         try {

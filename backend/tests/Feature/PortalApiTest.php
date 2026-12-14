@@ -76,15 +76,18 @@ class PortalApiTest extends TestCase
         return ['Authorization' => 'Bearer '.$token];
     }
 
+    /** Admin mengisi alamat dan token sumber bawaan lewat halaman Sumber data. */
+    private function connect(string $id, string $url, string $token): void
+    {
+        $adm = $this->loginAs('admin', 'admin');
+        $this->putJson('/api/sources/'.$id, ['name' => ucfirst($id), 'type' => 'skmi', 'url' => $url, 'token' => $token, 'enabled' => true], $this->auth($adm))->assertOk();
+    }
+
     public function test_data_sumber_cek_divisi_kirim_token_dan_cache_5_menit(): void
     {
         Cache::flush();
-        config([
-            'portal.builtin.marketing.url' => 'http://marketing.test',
-            'portal.builtin.marketing.token' => '0123456789abcdef0123456789abcdef',
-            'portal.builtin.presensi.url' => 'http://presensi.test',
-            'portal.builtin.presensi.token' => 'fedcba9876543210fedcba9876543210',
-        ]);
+        $this->connect('marketing', 'http://marketing.test', '0123456789abcdef0123456789abcdef');
+        $this->connect('presensi', 'http://presensi.test', 'fedcba9876543210fedcba9876543210');
         Http::fake([
             'http://marketing.test/api/portal/summary*' => Http::response(['updated_at' => '2026-12-14T10:00:00+07:00', 'omset' => 500000000], 200),
             'http://presensi.test/api/portal/summary*' => Http::response(['updated_at' => '2026-12-14T10:00:00+07:00', 'hadir' => 70], 200),
@@ -116,12 +119,8 @@ class PortalApiTest extends TestCase
     public function test_periode_dan_data_lama_saat_sumber_gagal(): void
     {
         Cache::flush();
-        config([
-            'portal.builtin.marketing.url' => 'http://marketing.test',
-            'portal.builtin.marketing.token' => '0123456789abcdef0123456789abcdef',
-            'portal.builtin.quotation.url' => 'http://quotation.test',
-            'portal.builtin.quotation.token' => 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
-        ]);
+        $this->connect('marketing', 'http://marketing.test', '0123456789abcdef0123456789abcdef');
+        $this->connect('quotation', 'http://quotation.test', 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa');
         Http::fake([
             'http://marketing.test/api/portal/summary?periode=bulan' => Http::response(['updated_at' => '2026-12-14T10:00:00+07:00', 'omset' => 250000000], 200),
             'http://quotation.test/api/portal/summary*' => Http::sequence()
@@ -144,7 +143,6 @@ class PortalApiTest extends TestCase
     public function test_tanpa_url_atau_token_memakai_data_contoh(): void
     {
         Cache::flush();
-        config(['portal.builtin.marketing.url' => '', 'portal.builtin.marketing.token' => '']);
         Http::fake();
         $fin = $this->loginAs('finance', 'finance');
 
@@ -172,8 +170,7 @@ class PortalApiTest extends TestCase
         // Divisi yang masih dipakai tidak bisa dihapus
         $this->putJson('/api/access', ['divisions' => ['Finance', 'Operasional'], 'access' => []], $this->auth($adm))->assertStatus(422);
 
-        // Sumber bawaan diatur dari .env, tidak bisa diubah atau dihapus lewat API
-        $this->putJson('/api/sources/marketing', ['name' => 'x', 'type' => 'skmi'], $this->auth($adm))->assertStatus(422);
+        // Sumber bawaan bisa diubah dari tampilan, tapi tidak bisa dihapus (dipakai dashboard)
         $this->deleteJson('/api/sources/marketing', [], $this->auth($adm))->assertStatus(422);
     }
 
@@ -211,5 +208,34 @@ class PortalApiTest extends TestCase
         $this->deleteJson('/api/users/'.$me->id, [], $this->auth($adm))->assertStatus(422);
         $this->deleteJson('/api/users/'.$id, [], $this->auth($adm))->assertOk();
         $this->assertNull(User::find($id));
+    }
+
+    public function test_sumber_bawaan_diisi_dari_tampilan_token_terenkripsi(): void
+    {
+        Cache::flush();
+        Http::fake(['https://api-marketing.contoh.id/api/portal/summary*' => Http::response(['updated_at' => '2026-12-14T10:00:00+07:00', 'omset' => 9], 200)]);
+        $adm = $this->loginAs('admin', 'admin');
+
+        // Alamat dasar saja; jalur /api/portal/summary ditambahkan otomatis
+        $this->putJson('/api/sources/marketing', ['name' => 'Sistem Marketing', 'type' => 'skmi', 'url' => 'https://api-marketing.contoh.id', 'token' => str_repeat('t', 40)], $this->auth($adm))
+            ->assertOk()->assertJsonPath('source.has_token', true)->assertJsonPath('source.builtin', true)->assertJsonMissingPath('source.token');
+        $this->assertStringNotContainsString(str_repeat('t', 40), \Illuminate\Support\Facades\DB::table('portal_settings')->where('key', 'sources')->value('value'));
+
+        $this->getJson('/api/sources/marketing/data', $this->auth($adm))->assertOk()->assertJsonPath('sample', false)->assertJsonPath('data.omset', 9);
+
+        // Ubah nama tanpa mengisi token: token lama tetap dipakai
+        $this->putJson('/api/sources/marketing', ['name' => 'Marketing', 'type' => 'skmi', 'url' => 'https://api-marketing.contoh.id'], $this->auth($adm))->assertOk()->assertJsonPath('source.has_token', true);
+        // Kosongkan alamat: kembali ke data contoh
+        $this->putJson('/api/sources/marketing', ['name' => 'Marketing', 'type' => 'skmi', 'url' => ''], $this->auth($adm))->assertOk();
+        $this->getJson('/api/sources/marketing/data', $this->auth($adm))->assertOk()->assertJsonPath('sample', true);
+    }
+
+    public function test_alamat_jaringan_internal_ditolak(): void
+    {
+        $adm = $this->loginAs('admin', 'admin');
+        foreach (['http://127.0.0.1:3306/x.csv', 'http://localhost/x.csv', 'http://192.168.1.10/x.csv', 'http://169.254.169.254/latest'] as $url) {
+            $this->postJson('/api/sources/test', ['name' => 'x', 'type' => 'csv_url', 'url' => $url], $this->auth($adm))
+                ->assertStatus(422)->assertJsonPath('error', 'Alamat jaringan internal tidak diizinkan. Pakai alamat publik aplikasinya.');
+        }
     }
 }

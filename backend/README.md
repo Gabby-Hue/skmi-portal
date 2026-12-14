@@ -7,8 +7,9 @@ Isinya:
 - Susunan menu per akun (`portal_spaces`). Admin bisa membaca portal akun lain, tidak bisa mengubahnya.
 - Pengguna, divisi, dan akses data per divisi (halaman Pengguna & akses).
 - Sumber data:
-  - Bawaan (E-Presensi, Sistem Marketing, Quotation) dipasang dari `.env`: `PRESENSI_URL/TOKEN`, `MARKETING_URL/TOKEN`, `QUOTATION_URL/TOKEN`. Tanpa URL atau token dipakai data contoh (`resources/portal/samples`).
-  - Tambahan (Google Sheets, CSV, API JSON) lewat halaman Sumber data. Token dan nilai header disimpan terenkripsi dengan `APP_KEY`, tidak pernah dikirim ke browser.
+  - Semua diatur admin di halaman Sumber data, disimpan di tabel `portal_settings`. Token dan nilai header disimpan terenkripsi dengan `APP_KEY`, tidak pernah dikirim ke browser.
+  - E-Presensi, Sistem Marketing, Quotation selalu ada (bisa diubah dan dinonaktifkan, tidak bisa dihapus). Cukup isi alamat dasar API-nya dan token; tanpa alamat dipakai data contoh (`resources/portal/samples`).
+  - Tambahan: Google Sheets, CSV, API JSON, atau aplikasi SKMI lain. Alamat jaringan internal ditolak (kecuali `PORTAL_ALLOW_PRIVATE_URLS=true` di laptop).
 - Proxy ke tiap aplikasi dengan cache 5 menit. Data terakhir yang berhasil tetap ditampilkan (ditandai "data lama") kalau sumber sedang gagal.
 
 ## Menjalankan di laptop
@@ -40,6 +41,6 @@ Tes: `php artisan test`.
 ## Pasang di cPanel
 
 1. Buat database MySQL, isi `DB_*` di `.env` (`DB_CONNECTION=mysql`), `APP_ENV=production`, `APP_DEBUG=false`, `FRONTEND_URL` = alamat portal.
-2. Isi `*_URL` dan `*_TOKEN` tiap aplikasi. Token tidak pernah masuk git atau chat.
+2. Sesudah terpasang, login admin dan sambungkan tiap aplikasi di halaman Sumber data. Jangan ganti `APP_KEY` sesudahnya, karena token tersimpan terenkripsi dengannya.
 3. `composer install --no-dev`, `php artisan migrate --force`, `php artisan db:seed --class=PortalSeeder --force` (sekali, membuat akun awal; segera ganti password-nya), `php artisan config:cache`.
 4. Frontend: build dengan `VITE_API_BASE_URL` = alamat backend ini.

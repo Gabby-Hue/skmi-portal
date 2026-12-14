@@ -132,7 +132,7 @@ export function SourcesPage({ ask, goUsers, onChanged }) {
   const { sources, types } = st.data
   return (
     <>
-      <Head title="Sumber data" sub="E-Presensi, Sistem Marketing, dan Quotation dipasang dari kode (backend/.env). Sumber lain seperti Google Sheets, CSV, atau API bisa ditambah di sini; token dan header rahasianya tersimpan terenkripsi di server.">
+      <Head title="Sumber data" sub="Aplikasi perusahaan, Google Sheets, CSV, atau API yang angkanya tampil di blok Data aplikasi. Isi alamat dan token di sini; rahasia disimpan terenkripsi di server dan tidak pernah dikirim ke browser.">
         <button onClick={() => setForm({ ...blankSource })}><Icon name="t_grid" className="btnico" />Tambah sumber</button>
       </Head>
       <div className="set-grid">
@@ -143,10 +143,10 @@ export function SourcesPage({ ask, goUsers, onChanged }) {
               <div className="src-head">
                 <span className="src-ico"><Icon name={TYPE_ICON[s.type] || 'chart'} /></span>
                 <div><h2>{s.name}</h2><small className="muted">{types[s.type]}{s.note ? ' · ' + s.note : ''}</small></div>
-                {s.builtin ? <span className="tag">Dari kode</span> : <label className="switch" title={s.enabled ? 'Aktif' : 'Nonaktif'}>
+                <label className="switch" title={s.enabled ? 'Aktif' : 'Nonaktif'}>
                   <input type="checkbox" checked={s.enabled} onChange={async e => { await api(`/sources/${s.id}`, { method: 'PUT', body: { ...s, token: '', headers: s.headers.map(h => ({ name: h.name })), enabled: e.target.checked } }); done() }} /><i aria-hidden="true" />
                   <span className="sr">Aktifkan {s.name}</span>
-                </label>}
+                </label>
               </div>
               <div className="src-stats">
                 <div><small className="muted">Status</small><b>{!s.enabled ? <span className="chip bad">Nonaktif</span> : s.type === 'skmi' && !s.url ? <span className="chip warn">Data contoh</span> : s.type === 'skmi' && !s.has_token ? <span className="chip bad">Token kosong</span> : <span className="chip ok">Tersambung</span>}</b></div>
@@ -155,7 +155,6 @@ export function SourcesPage({ ask, goUsers, onChanged }) {
               </div>
               <div className="field"><span>Alamat</span>
                 <small className="muted src-url">{s.url || (s.builtin ? 'Belum diisi, memakai data contoh' : '-')}</small>
-                {s.builtin && <small className="muted">Diatur di <code>backend/.env</code>: <code>{s.env}</code></small>}
                 {s.pack && <small className="muted">Paket endpoint: <code>{s.pack}</code></small>}
               </div>
               <div className="field"><span>Boleh dilihat divisi</span>
@@ -164,7 +163,7 @@ export function SourcesPage({ ask, goUsers, onChanged }) {
               </div>
               <div className="src-foot">
                 <button className="ghost" disabled={c?.busy} onClick={() => check(s)}>{c?.busy ? 'Mengambil...' : 'Ambil data sekarang'}</button>
-                {!s.builtin && <button className="ghost" onClick={() => setForm({ ...blankSource, ...s, token: '', clear_token: false, headers: s.headers.map(h => ({ name: h.name, value: '', has_value: h.has_value })), data_path: s.data_path || '' })}>Ubah</button>}
+                <button className="ghost" onClick={() => setForm({ ...blankSource, ...s, token: '', clear_token: false, headers: s.headers.map(h => ({ name: h.name, value: '', has_value: h.has_value })), data_path: s.data_path || '' })}>{s.builtin && !s.url ? 'Sambungkan' : 'Ubah'}</button>
                 {!s.builtin && <button className="ghost danger" onClick={() => ask(`Hapus sumber ${s.name}?`, 'Blok yang memakai sumber ini akan kosong.', async () => { await api(`/sources/${s.id}`, { method: 'DELETE' }); done() })}>Hapus</button>}
               </div>
               {c?.ok && <small className="ok-text">Berhasil{c.r.sample ? ' (data contoh)' : ''}{c.r.total_rows ? `, ${c.r.total_rows} baris` : ''}.</small>}
@@ -201,8 +200,8 @@ function SourceForm({ init, types, onClose, onSaved }) {
         <p className="muted set-sub">{TYPE_HINT[f.type]}</p>
         <label className="field">Nama<input required value={f.name} onChange={e => set({ name: e.target.value })} placeholder="Misal Quotation, Rekap Penjualan" /></label>
         <label className="field">{f.type === 'google_sheet' ? 'Link Google Sheets' : 'Alamat (URL)'}
-          <input value={f.url} onChange={e => set({ url: e.target.value })} required={!f.builtin} placeholder={f.type === 'skmi' ? 'https://api-aplikasi.domain.com/api/portal/summary' : f.type === 'google_sheet' ? 'https://docs.google.com/spreadsheets/d/...' : 'https://...'} />
-          {f.builtin && <small className="muted">Kosongkan untuk tetap memakai data contoh.</small>}
+          <input value={f.url} onChange={e => set({ url: e.target.value })} required={!f.builtin} placeholder={f.type === 'skmi' ? 'https://api-aplikasi.domain.com' : f.type === 'google_sheet' ? 'https://docs.google.com/spreadsheets/d/...' : 'https://...'} />
+          {f.type === 'skmi' && <small className="muted">Cukup alamat API aplikasinya; jalur /api/portal/summary ditambahkan otomatis.{f.builtin ? ' Kosongkan untuk memakai data contoh.' : ''}</small>}
         </label>
         {f.type === 'skmi' && <label className="field">Token portal (X-Portal-Token)
           <input type="password" autoComplete="new-password" value={f.token} onChange={e => set({ token: e.target.value, clear_token: false })} placeholder={f.has_token ? 'Tersimpan. Isi hanya untuk mengganti.' : 'Sama dengan PORTAL_TOKEN di .env aplikasi sumber'} />
