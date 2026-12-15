@@ -1,0 +1,46 @@
+# Pasang endpoint ringkasan portal di Quotation / SKM Surat (Laravel, cPanel)
+
+Server produksi: https://api-quote.skmi.co.id
+Tanda belum terpasang: GET /api/portal/summary menjawab 404 {"message":"Data tidak ditemukan."}
+
+Isi paket: routes/portal.php (file baru). File lain cukup ditambah baris, tidak ditimpa.
+
+0. BACKUP DULU (cPanel > File Manager, folder backend Laravel quotation, yang berisi artisan, routes/, config/):
+   salin routes/api.php -> routes/api.php.bak
+   salin config/services.php -> config/services.php.bak
+   salin .env -> .env.bak
+
+1. Upload routes/portal.php ke folder routes/
+
+2. Edit routes/api.php, tambahkan di baris PALING BAWAH:
+   // Endpoint portal SKMI Group (GET /api/portal/summary). JANGAN dihapus saat update.
+   require __DIR__.'/portal.php';
+
+3. Edit config/services.php, tambahkan di dalam "return [" (misalnya tepat sebelum baris penutup "];"):
+   'portal' => [
+       'token' => env('PORTAL_TOKEN'),
+   ],
+   (kalau kunci 'portal' sudah ada, lewati langkah ini)
+
+4. Edit .env, tambahkan di paling bawah:
+   PORTAL_TOKEN=<token acak, minimal 32 karakter>
+   Token yang sama diisi di portal: Pengaturan > Sumber data > Quotation > Ubah.
+   Jangan kirim token lewat chat grup, jangan masukkan ke git.
+
+5. Bersihkan cache config & route. Lewat Terminal cPanel, di folder backend:
+   php artisan config:clear && php artisan route:clear
+   (kalau server biasa memakai cache: php artisan config:cache && php artisan route:cache)
+
+6. Tes:
+   tanpa token: buka https://api-quote.skmi.co.id/api/portal/summary  -> {"error":"Token portal tidak valid."} (401)
+   di portal: Sumber data > Quotation > Ubah > Tes koneksi -> keluar daftar data. Lalu Simpan.
+
+   Kalau hasilnya HTTP 500: buka storage/logs/laravel.log, cari "portal summary". Biasanya nama model
+   atau kolom berbeda dengan versi aplikasi di server; kirim baris error-nya (tanpa isi .env).
+
+Rollback: hapus baris require di routes/api.php (atau kembalikan api.php.bak), lalu php artisan route:clear.
+
+PENTING:
+- Quotation dipasang lewat git pull. Commit routes/portal.php dan baris require ke repo sistem-quotation,
+  kalau tidak, git pull berikutnya bisa bentrok atau menghapus endpoint ini.
+- Update berikutnya harus tetap menyimpan routes/portal.php, baris require, dan kunci 'portal' di config/services.php.

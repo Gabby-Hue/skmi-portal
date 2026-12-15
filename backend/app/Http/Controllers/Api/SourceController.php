@@ -46,7 +46,7 @@ class SourceController extends Controller
         return ['sources' => array_map(fn ($s) => Repo::publicSource($s, true), Repo::sources()), 'types' => config('portal.source_types')];
     }
 
-    public function store(Request $request)
+    public function store(Request $request, SourceFetcher $fetcher)
     {
         $data = $this->validated($request);
         $source = Store::update('sources', function (array $sources) use ($data) {
@@ -55,8 +55,9 @@ class SourceController extends Controller
 
             return [$sources, $s];
         });
+        $this->check(Repo::findSource($source['id']), $fetcher);
 
-        return response()->json(['source' => Repo::publicSource($source, true)], 201);
+        return response()->json(['source' => Repo::publicSource(Repo::findSource($source['id']), true)], 201);
     }
 
     public function update(Request $request, string $id, SourceFetcher $fetcher)
@@ -79,8 +80,23 @@ class SourceController extends Controller
             return [$sources, true];
         });
         $fetcher->forget($old);
+        SourceFetcher::clearStatus($id);
+        $this->check(Repo::findSource($id), $fetcher);
 
         return ['source' => Repo::publicSource(Repo::findSource($id), true)];
+    }
+
+    /** Sesudah disimpan, langsung dicoba sekali supaya label status menunjukkan keadaan sebenarnya. */
+    private function check(array $source, SourceFetcher $fetcher): void
+    {
+        if (! ($source['enabled'] ?? true) || trim((string) ($source['url'] ?? '')) === '') {
+            return;
+        }
+        try {
+            $fetcher->rows($source, true);
+        } catch (Throwable) {
+            // status gagal sudah dicatat oleh fetcher
+        }
     }
 
     public function destroy(string $id)
@@ -122,6 +138,9 @@ class SourceController extends Controller
             $res = $fetcher->rows($source, true);
         } catch (Throwable $e) {
             return response()->json(['error' => $e->getMessage()], 422);
+        }
+        if ($res['stale'] ?? false) {
+            return response()->json(['error' => $res['error']], 422);
         }
 
         return ['fetched_at' => $res['fetched_at'], 'sample' => $res['sample'] ?? false, 'total_rows' => count($res['rows'])];

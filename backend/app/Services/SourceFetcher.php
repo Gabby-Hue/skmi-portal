@@ -24,7 +24,8 @@ class SourceFetcher
     {
         $source['periode'] = $periode;
         $key = $this->cacheKey($source).($periode ? ':'.$periode : '');
-        $lastGoodKey = 'portal:src:last:'.$source['id'].($periode ? ':'.$periode : '');
+        // Data terakhir yang berhasil hanya berlaku untuk alamat yang sama (ganti alamat = mulai dari nol).
+        $lastGoodKey = 'portal:src:last:'.$source['id'].':'.md5((string) ($source['url'] ?? '')).($periode ? ':'.$periode : '');
 
         if ($force) {
             Cache::forget($key);
@@ -38,6 +39,7 @@ class SourceFetcher
         try {
             $result = $this->fetch($source);
         } catch (Throwable $e) {
+            self::setStatus($source['id'], false, $e->getMessage());
             $last = Cache::get($lastGoodKey);
             if (is_array($last)) {
                 return ['stale' => true, 'error' => $e->getMessage()] + $last;
@@ -47,9 +49,29 @@ class SourceFetcher
 
         $ttl = max(1, (int) ($source['refresh_minutes'] ?? 15)) * 60;
         Cache::put($key, $result, $ttl);
-        Cache::forever($lastGoodKey, $result);
+        // Data contoh bukan "data terakhir yang berhasil" dan bukan tanda tersambung.
+        if (! ($result['sample'] ?? false)) {
+            Cache::forever($lastGoodKey, $result);
+            self::setStatus($source['id'], true);
+        }
 
         return $result;
+    }
+
+    /** Hasil pengambilan terakhir dari sumber asli, untuk label status di halaman Sumber data. */
+    public static function status(string $id): ?array
+    {
+        return Cache::get('portal:src:status:'.$id);
+    }
+
+    private static function setStatus(string $id, bool $ok, ?string $error = null): void
+    {
+        Cache::forever('portal:src:status:'.$id, ['ok' => $ok, 'error' => $error, 'at' => now()->toIso8601String()]);
+    }
+
+    public static function clearStatus(string $id): void
+    {
+        Cache::forget('portal:src:status:'.$id);
     }
 
     public function forget(array $source): void
@@ -59,6 +81,29 @@ class SourceFetcher
 
     /** Ambil langsung tanpa cache (untuk tombol "Tes koneksi"). */
     public function fetch(array $source): array
+    {
+        try {
+            return $this->fetchRaw($source);
+        } catch (\Illuminate\Http\Client\ConnectionException $e) {
+            throw new RuntimeException(self::connectionMessage($e->getMessage(), (string) ($source['url'] ?? '')), 0, $e);
+        }
+    }
+
+    /** Pesan cURL diterjemahkan supaya admin tahu apa yang harus dibereskan. */
+    private static function connectionMessage(string $msg, string $url): string
+    {
+        $host = (string) parse_url($url, PHP_URL_HOST);
+
+        return match (true) {
+            str_contains($msg, 'cURL error 6') => "Alamat {$host} tidak ditemukan di internet. DNS subdomain ini belum diatur, atau alamatnya salah ketik.",
+            str_contains($msg, 'cURL error 28') => "Server {$host} tidak menjawab (waktu habis). Cek apakah aplikasinya sedang jalan.",
+            str_contains($msg, 'cURL error 7') => "Tidak bisa terhubung ke {$host}. Server mati atau port ditutup.",
+            str_contains($msg, 'cURL error 60'), str_contains($msg, 'cURL error 35') => "Sertifikat HTTPS {$host} bermasalah. Pasang ulang SSL di hosting.",
+            default => 'Tidak bisa terhubung: '.$msg,
+        };
+    }
+
+    private function fetchRaw(array $source): array
     {
         if (($source['type'] ?? '') === 'skmi') {
             $sample = trim((string) ($source['url'] ?? '')) === '';
@@ -124,6 +169,9 @@ class SourceFetcher
         $res = Http::timeout(config('portal.http_timeout'))->acceptJson()->withHeaders(['X-Portal-Token' => $token])->get($url, $query);
         if ($res->status() === 401) {
             throw new RuntimeException('Token ditolak (401). Samakan dengan PORTAL_TOKEN di aplikasi sumber.');
+        }
+        if ($res->status() === 404) {
+            throw new RuntimeException('Server bisa dihubungi, tapi endpoint /api/portal/summary belum dipasang di aplikasi ini (HTTP 404). Pasang paket di folder deploy/ aplikasi itu.');
         }
         if (! $res->successful()) {
             throw new RuntimeException('Server membalas HTTP '.$res->status());

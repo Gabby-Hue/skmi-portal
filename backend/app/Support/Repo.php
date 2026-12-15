@@ -70,6 +70,7 @@ class Repo
             'note' => $s['note'] ?? null,
             'pack' => $s['pack'] ?? null,
             'access' => self::settings()['access'][$s['id']] ?? [],
+            'status' => \App\Services\SourceFetcher::status($s['id']),
         ];
     }
 

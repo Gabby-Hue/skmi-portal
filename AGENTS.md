@@ -16,12 +16,12 @@ Show real data from all 3 ecosystems on the portal dashboard:
 |---|---|---|---|
 | E-Presensi | `D:\Magang\absen\epresensi\server` (Express + MySQL) | VPS, PM2, API `https://api-epresensi.cakralab.my.id` | LIVE since 2026-12-14 (`src/portal.js`) |
 | Sistem Marketing | Laravel; local copy `D:\Magang\sistem-marketing\backend` (server copy is not a git repo) | cPanel, API `https://api-marketing.cakralab.my.id` | LIVE since 2026-12-14 (`routes/portal.php`) |
-| Quotation | Laravel, repo `sistem-quotation` (deployed by git pull + config/route cache) | cPanel, API `https://api-sistemquotation.cakralab.my.id` | Installed on server 2026-12-14 (`routes/portal.php`), but that API subdomain has no public DNS record, so it is unreachable from outside. Commit `routes/portal.php` + the require line to the quotation repo, else a git-pull deploy may conflict |
+| Quotation ("SKM Surat") | Laravel, repo `sistem-quotation` (deployed by git pull + config/route cache) | cPanel, production API `https://api-quote.skmi.co.id` | Endpoint NOT yet installed on production (2026-12-15: `/api/portal/summary` returns 404); install with `deploy/quotation-portal-endpoint/CARA-PASANG.txt`. The earlier install on `api-sistemquotation.cakralab.my.id` is unreachable (no DNS). Commit `routes/portal.php` + the require line to the quotation repo, else a git-pull deploy may conflict |
 | Portal backend | `backend/` (Laravel 13; SQLite locally, MySQL on cPanel) | cPanel | Built locally (branches radit + stya merged): login (hashed, `portal_tokens`), per-account menu layouts (`portal_spaces`), users, divisions and access per division, sources, proxy with 5 min cache + last good payload. All sources are managed by the admin on the Sumber data page and stored in `portal_settings` (tokens and secret headers encrypted with APP_KEY, never sent to the browser). Presets presensi, marketing, quotation always exist (fixed ids, metrics known to the frontend; `config/portal.php` `presets`): admin fills base URL + token ("Sambungkan"), can rename/disable, cannot delete; empty URL = sample data. Extra sources (Google Sheets, CSV, JSON API, other SKMI apps) can be added and deleted. Internal/private URLs are rejected unless `PORTAL_ALLOW_PRIVATE_URLS=true`. Tests: `php artisan test`. |
 
 Next tasks in order:
 1. On the Sumber data page, connect E-Presensi and Marketing (base URL + that app's PORTAL_TOKEN; both endpoints are live) and verify the numbers against each app's own admin dashboard.
-2. Quotation: get DNS for the quotation API subdomain fixed, then connect Quotation on the Sumber data page.
+2. Quotation: install the endpoint on `https://api-quote.skmi.co.id` (pack in `deploy/quotation-portal-endpoint`), then connect Quotation on the Sumber data page.
 3. Portal backend: deploy `backend/` to cPanel (see `backend/README.md`).
 4. E-Presensi: `portal.js` now also counts multi-day leave (start_date..end_date); redeploy it.
 
