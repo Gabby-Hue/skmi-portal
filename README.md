@@ -42,13 +42,17 @@ Skrip otomatis menginstal dependency yang belum ada, membuat `.env` + SQLite dat
 
 Backend butuh PHP 8.3 ke atas. Kalau `php` di PATH lebih lama, tunjuk PHP lain: `PHP_BIN=D:/php84/php.exe npm start`. Untuk data asli, login sebagai admin lalu buka Pengaturan > Sumber data, klik Sambungkan pada tiap aplikasi dan isi alamat API serta tokennya.
 
+### Data asli tanpa isi token manual (vault tim)
+
+URL dan token sumber bawaan disimpan terenkripsi di `backend/sources.vault` (AES-256-GCM, aman di Git). Kuncinya dibagikan lewat japri, tidak pernah di repo atau grup.
+
+```
+npm run env:unlock                          # tanya kunci, lalu sambungkan sumber di database lokal
+PORTAL_VAULT_KEY=<kunci> npm start          # atau buka otomatis saat start
+npm run env:lock                            # pemegang token: setelah token diganti/sumber baru disambungkan
+```
+
 Akun demo: `admin/admin`, `hrd/hrd`, `finance/finance`, `finance2/finance2`, `finance3/finance3`, `ops/ops`.
-
-### Sinkronkan token tim via Git (aman untuk repo publik)
-
-Token tidak boleh masuk ke Git dalam bentuk teks biasa. Untuk membagikan token antar laptop lewat Git:
-1. Pemegang token menjalankan `npm run env:lock` lalu masukkan **passphrase tim** (dikirim ke rekan lewat chat pribadi, jangan ke Git). Ini membuat `backend/.env.vault` yang terenkripsi AES-256-GCM dan aman di-commit/push.
-2. Rekan setelah `git pull` cukup jalankan `npm run env:unlock` dan ketik passphrase tim untuk mengisi token ke `backend/.env` lokalnya.
 
 ## Dokumen terkait
 
