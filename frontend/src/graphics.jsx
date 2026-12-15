@@ -42,11 +42,18 @@ const P = {
   t_tag: <><path d="M3 12V4h8l10 10-8 8z" /><circle cx="7.5" cy="7.5" r="1.5" /></>,
   t_bar: <><rect x="3" y="10" width="18" height="4" rx="2" /><path d="M3 12h11" strokeWidth="4" /></>,
   t_quote: <path d="M7 7H4v6h3l-1 4M17 7h-3v6h3l-1 4" />,
+  folder: <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />,
+  sheet: <><path d="M6 3h8l4 4v14H6z" /><path d="M14 3v4h4M9 13h6M9 17h6M12 11v8" /></>,
+  slide: <><rect x="3" y="4" width="18" height="12" rx="2" /><path d="M12 16v5M8 21h8" /></>,
+  search: <><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></>,
+  print: <><path d="M6 9V3h12v6" /><rect x="6" y="14" width="12" height="7" /><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2" /></>,
+  pin: <><path d="m15 4 5 5-3 3v4l-2 2-3.5-3.5L6 20l5.5-5.5L8 11l2-2h4z" /></>,
+  ext: <><path d="M14 4h6v6M10 14 20 4M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" /></>,
   ico_pick: <><rect x="3" y="3" width="18" height="18" rx="4" /><circle cx="12" cy="12" r="3.5" /></>,
   ico_none: <><circle cx="12" cy="12" r="8" /><path d="M7 17 17 7" /></>,
   t_refresh: <><path d="M20 11a8 8 0 1 0-2.3 5.7" /><path d="M20 4v7h-7" /></>,
 }
-export const ICON_NAMES = { users: 'Orang', gear: 'Aktivitas', gift: 'Nilai', heart: 'Relasi', truck: 'Pengiriman', pie: 'Sumber daya', money: 'Uang', doc: 'Dokumen', calendar: 'Kalender', building: 'Gedung', chart: 'Grafik', check: 'Selesai', star: 'Bintang', flag: 'Target' }
+export const ICON_NAMES = { folder: 'Folder', users: 'Orang', gear: 'Aktivitas', gift: 'Nilai', heart: 'Relasi', truck: 'Pengiriman', pie: 'Sumber daya', money: 'Uang', doc: 'Dokumen', calendar: 'Kalender', building: 'Gedung', chart: 'Grafik', check: 'Selesai', star: 'Bintang', flag: 'Target' }
 
 // Row layouts as column widths on the 24-column grid, shown as thumbnails in the picker (Google Sites style).
 export const LAYOUTS = [

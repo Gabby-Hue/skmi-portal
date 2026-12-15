@@ -313,7 +313,7 @@ class SourceFetcher
         return $path === '' || $path === '/' ? rtrim($url, '/').'/api/portal/summary' : $url;
     }
 
-    private function assertHttpUrl(string $url): void
+    public function assertHttpUrl(string $url): void
     {
         $scheme = strtolower((string) parse_url($url, PHP_URL_SCHEME));
         if (! in_array($scheme, ['http', 'https'], true)) {

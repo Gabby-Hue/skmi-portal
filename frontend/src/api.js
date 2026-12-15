@@ -42,3 +42,4 @@ export function sourceData(id, periode, refresh = false) {
   return p
 }
 export const clearSourceCache = () => cache.clear()
+export const resolveLink = url => api('/links/resolve', { method: 'POST', body: { url } })

@@ -2,8 +2,9 @@ import { Component, createContext, useCallback, useContext, useEffect, useRef, u
 import GridLayout, { useContainerWidth, verticalCompactor } from 'react-grid-layout'
 import 'react-grid-layout/css/styles.css'
 import { PERIODS, evalMetric, fmt, metricsFor, rupiah, sourceOf } from './connectors'
-import { api, clearSourceCache, getToken, setToken, sourceData } from './api'
+import { api, clearSourceCache, getToken, resolveLink, setToken, sourceData } from './api'
 import { SYS_PAGES, MenuManager, SourcesPage, UsersPage } from './Settings'
+import PrintReport from './PrintReport'
 
 // The signed-in user, so blocks can hide data sources the role may not see.
 const UserCtx = createContext(null)
@@ -17,6 +18,34 @@ const today = () => new Date().toISOString().slice(0, 10)
 
 // Status words get a colour chip; colour carries a real state only (PCM DESIGN.md).
 const STATUS = { Aktif: 'ok', Lunas: 'ok', Selesai: 'ok', Perpanjang: 'warn', Pending: 'warn', Interview: 'warn', 'Tes teknis': 'warn', Kedaluwarsa: 'bad', Telat: 'bad' }
+
+const LINK_KINDS = {
+  folder: { label: 'Folder Drive', ico: 'folder' },
+  doc: { label: 'Dokumen', ico: 'doc' },
+  sheet: { label: 'Spreadsheet', ico: 'sheet' },
+  slide: { label: 'Presentasi', ico: 'slide' },
+  pdf: { label: 'PDF', ico: 'doc' },
+  link: { label: 'Tautan', ico: 't_link' },
+}
+const inferLinkKind = (url = '', kind) => {
+  if (kind && LINK_KINDS[kind]) return kind
+  const low = String(url).toLowerCase()
+  if (low.includes('drive.google.com/drive') && low.includes('/folders/')) return 'folder'
+  if (low.includes('docs.google.com/spreadsheets')) return 'sheet'
+  if (low.includes('docs.google.com/document') || low.includes('docs.google.com/forms')) return 'doc'
+  if (low.includes('docs.google.com/presentation')) return 'slide'
+  if (low.split(/[?#]/)[0].endsWith('.pdf')) return 'pdf'
+  if (low.includes('drive.google.com/file')) return 'doc'
+  return 'link'
+}
+const safeHref = url => {
+  const raw = String(url || '').trim()
+  if (!raw || /^(javascript|data|vbscript):/i.test(raw)) return ''
+  return /^[a-z][a-z0-9+.-]*:\/\//i.test(raw) ? raw : 'https://' + raw
+}
+const normLink = l => Array.isArray(l)
+  ? [String(l[0] ?? ''), String(l[1] ?? ''), inferLinkKind(l[1], l[2]), String(l[3] ?? '')]
+  : ['', '', 'link', '']
 
 const TYPES = {
   text: { label: 'Teks', ico: 't_text', w: 8, h: 8, make: () => ({ title: 'Catatan', body: '' }) },
@@ -51,26 +80,50 @@ export default function App() {
   // Susunan menu per akun dari backend (tabel portal_spaces): { [userId]: menus }.
   const [spaces, setSpaces] = useState({})
   const [spaceErr, setSpaceErr] = useState('')
+  const [sharedMenus, setSharedMenus] = useState([])
+  const [sharedLoaded, setSharedLoaded] = useState(false)
+  const [sharedCanEdit, setSharedCanEdit] = useState(false)
   const [saveState, setSaveState] = useState('') // '' | 'saving' | 'error'
   const saveTimer = useRef(null)
   const pending = useRef(null)
-  const [iconTarget, setIconTarget] = useState(null) // { kind: 'menu' | 'page', menuId?, id }
+  const sharedTimer = useRef(null)
+  const sharedPending = useRef(null)
+  const [iconTarget, setIconTarget] = useState(null) // { scope: 'shared' | 'personal', kind: 'menu' | 'page', menuId?, id }
+  const [query, setQuery] = useState('')
+  const [printedAt, setPrintedAt] = useState('')
+  const searchRef = useRef(null)
   // Akun yang login, dari backend. undefined = sedang memeriksa token tersimpan.
   const [user, setUser] = useState(() => (getToken() ? undefined : null))
-  const [meta, setMeta] = useState({ sources: [] })
+  const [meta, setMeta] = useState({ sources: [], divisions: [] })
   const [people, setPeople] = useState([]) // admin: daftar akun untuk "Lihat portal akun"
   const reloadMeta = useCallback(() => api('/meta').then(setMeta).catch(() => {}), [])
   useEffect(() => { if (user === undefined) api('/me').then(r => setUser(r.user)).catch(() => setUser(null)) }, [user])
   useEffect(() => { const out = () => setUser(null); addEventListener('portal:logout', out); return () => removeEventListener('portal:logout', out) }, [])
   useEffect(() => {
-    if (!user) return
+    if (!user) { setSharedMenus([]); setSharedLoaded(false); setSharedCanEdit(false); return }
     clearSourceCache(); reloadMeta()
     if (user.admin) api('/users').then(r => setPeople(r.users)).catch(() => {})
+    let live = true
+    api('/shared-spaces')
+      .then(r => { if (!live) return; setSharedMenus(r.menus || []); setSharedCanEdit(!!r.can_edit); setSharedLoaded(true) })
+      .catch(() => { if (live) setSharedLoaded(true) })
+    return () => { live = false }
   }, [user, reloadMeta])
+  useEffect(() => {
+    const onKey = e => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault(); searchRef.current?.focus()
+      }
+    }
+    const onBeforePrint = () => setPrintedAt(new Date().toLocaleString('id-ID', { dateStyle: 'long', timeStyle: 'short' }))
+    addEventListener('keydown', onKey)
+    addEventListener('beforeprint', onBeforePrint)
+    return () => { removeEventListener('keydown', onKey); removeEventListener('beforeprint', onBeforePrint) }
+  }, [])
   const [viewId, setViewId] = useState(null) // admin can inspect another account, read-only
   const [pageId, setPageIdRaw] = useState(null)
   const [sys, setSys] = useState(null) // settings page: menu | sources | users
-  const setPageId = id => { setSys(null); setPageIdRaw(id) }
+  const setPageId = id => { setSys(null); setPageIdRaw(id); setSel(null) }
   const [editing, setEditing] = useState(false)
   const [sel, setSel] = useState(null) // block open in the side inspector
   const [picker, setPicker] = useState(null) // 'row' | 'block' | { fill: slotId }
@@ -103,22 +156,42 @@ export default function App() {
     const menus = pending.current
     if (!menus) return
     pending.current = null
-    api('/spaces', { method: 'PUT', body: { menus } }).then(() => setSaveState(s => (pending.current ? s : '')), () => setSaveState('error'))
+    api('/spaces', { method: 'PUT', body: { menus } }).then(() => setSaveState(s => (pending.current || sharedPending.current ? s : '')), () => setSaveState('error'))
   }, [])
-  useEffect(() => { addEventListener('beforeunload', flush); return () => { removeEventListener('beforeunload', flush); flush() } }, [flush])
+  const flushShared = useCallback(() => {
+    clearTimeout(sharedTimer.current)
+    const menus = sharedPending.current
+    if (!menus) return
+    sharedPending.current = null
+    api('/shared-spaces', { method: 'PUT', body: { menus } }).then(() => setSaveState(s => (pending.current || sharedPending.current ? s : '')), () => setSaveState('error'))
+  }, [])
+  useEffect(() => {
+    const flushAll = () => { flush(); flushShared() }
+    addEventListener('beforeunload', flushAll)
+    return () => { removeEventListener('beforeunload', flushAll); flushAll() }
+  }, [flush, flushShared])
 
   if (user === undefined) return <div className="boot" aria-busy="true">Memuat portal...</div>
   if (!user) return <Login onLogin={(t, u) => { setToken(t); setUser(u) }} />
 
   const owner = (ownerId === user.id ? user : people.find(u => u.id === ownerId)) || user
   const own = ownerId === user.id
-  const loaded = spaces[ownerId] !== undefined
+  const loaded = spaces[ownerId] !== undefined && sharedLoaded
   const menus = spaces[ownerId] || []
-  // A menu has its own canvas (its landing page); pageId may point at a menu or at one of its sub menus.
-  const selMenu = menus.find(m => m.id === pageId)
-  const menu = selMenu || menus.find(m => m.pages.some(p => p.id === pageId)) || menus[0]
-  const page = selMenu || menu?.pages.find(p => p.id === pageId) || menu
+  const findLoc = (list, id) => {
+    const sm = list.find(m => m.id === id)
+    if (sm) return { menu: sm, page: sm }
+    const pm = list.find(m => (m.pages || []).some(p => p.id === id))
+    return pm ? { menu: pm, page: pm.pages.find(p => p.id === id) } : null
+  }
+  const hitShared = pageId ? findLoc(sharedMenus, pageId) : null
+  const hitPersonal = pageId ? findLoc(menus, pageId) : null
+  const isSharedView = !!hitShared || (!hitPersonal && !menus.length && sharedMenus.length > 0)
+  const loc = hitShared || hitPersonal || (menus[0] ? { menu: menus[0], page: menus[0] } : sharedMenus[0] ? { menu: sharedMenus[0], page: sharedMenus[0] } : null)
+  const menu = loc?.menu
+  const page = loc?.page
   const isMenuView = !!page && page === menu
+  const canEditCurrent = isSharedView ? sharedCanEdit : own
 
   const save = fn => {
     if (spaces[user.id] === undefined) return // belum termuat: jangan menimpa menu di server dengan daftar kosong
@@ -132,18 +205,112 @@ export default function App() {
     clearTimeout(saveTimer.current)
     saveTimer.current = setTimeout(flush, 400)
   }
-  const setNavIcon = (t, icon) => save(ms => {
+  const saveShared = fn => {
+    if (!sharedCanEdit) return
+    setSharedMenus(prev => {
+      const next = structuredClone(prev)
+      fn(next)
+      sharedPending.current = next
+      return next
+    })
+    setSaveState('saving')
+    clearTimeout(sharedTimer.current)
+    sharedTimer.current = setTimeout(flushShared, 400)
+  }
+  const saveFor = scope => (scope === 'shared' ? saveShared : save)
+  const setNavIcon = (t, icon) => saveFor(t.scope)(ms => {
     const m = ms.find(x => x.id === (t.kind === 'menu' ? t.id : t.menuId))
     const item = t.kind === 'menu' ? m : m?.pages.find(q => q.id === t.id)
     if (item) icon ? (item.icon = icon) : delete item.icon
   })
-  const iconItem = iconTarget && (iconTarget.kind === 'menu' ? menus.find(m => m.id === iconTarget.id) : menus.find(m => m.id === iconTarget.menuId)?.pages.find(q => q.id === iconTarget.id))
-  const editPage = fn => save(ms => { const p = [...ms, ...ms.flatMap(m => m.pages)].find(p => p.id === page.id); p.blocks ??= []; fn(p) })
-  const addMenu = t => { const id = uid(); save(ms => ms.push({ id, title: t, pages: [], blocks: [{ id: uid(), type: 'shortcuts', x: 0, y: 0, w: COLS, h: 6, title: 'Sub menu' }] })); setPageId(id) }
-  const addPage = (menuId, t) => { const id = uid(); save(ms => ms.find(m => m.id === menuId).pages.push({ id, title: t, blocks: [] })); setPageId(id) }
-  const isEditing = own && editing
+  const iconItem = iconTarget && (iconTarget.kind === 'menu'
+    ? (iconTarget.scope === 'shared' ? sharedMenus : menus).find(m => m.id === iconTarget.id)
+    : (iconTarget.scope === 'shared' ? sharedMenus : menus).find(m => m.id === iconTarget.menuId)?.pages.find(q => q.id === iconTarget.id))
+  const editPage = fn => saveFor(isSharedView ? 'shared' : 'personal')(ms => { const p = [...ms, ...ms.flatMap(m => m.pages || [])].find(p => p.id === page.id); if (!p) return; p.blocks ??= []; fn(p) })
+  const addMenu = (t, scope = 'personal') => {
+    const id = uid()
+    const entry = { id, title: t, ...(scope === 'shared' ? { divisions: [] } : {}), pages: [], blocks: [{ id: uid(), type: 'shortcuts', x: 0, y: 0, w: COLS, h: 6, title: 'Sub menu' }] }
+    saveFor(scope)(ms => ms.push(entry))
+    setPageId(id)
+  }
+  const addPage = (menuId, t, scope = 'personal') => { const id = uid(); saveFor(scope)(ms => ms.find(m => m.id === menuId).pages.push({ id, title: t, blocks: [] })); setPageId(id) }
+  const isEditing = canEditCurrent && editing
   const selBlock = page?.blocks?.find(b => b.id === sel)
-  const changeBlock = nb => editPage(p => { p.blocks = p.blocks.map(b => b.id === nb.id ? nb : b) })
+  const changeBlock = nb => {
+    let pinnedNow = false
+    editPage(p => {
+      const prev = p.blocks.find(b => b.id === nb.id)
+      if (nb.pinned && prev && !prev.pinned) {
+        pinnedNow = true
+        // Blok yang baru dipin langsung menempati posisi paling atas kiri (0, 0); blok dipin lain mengalir setelahnya.
+        const first = { ...nb, x: 0, y: 0, pinned: true }
+        const packedPinned = [first]
+        const otherPinned = p.blocks
+          .filter(b => b.id !== nb.id && b.pinned)
+          .sort((a, c) => (a.y - c.y) || (a.x - c.x))
+        for (const op of otherPinned) {
+          const spot = freeSpot(packedPinned, op.w, op.h)
+          packedPinned.push({ ...op, x: spot.x, y: spot.y })
+        }
+        const pinnedBottom = Math.max(0, ...packedPinned.map(b => b.y + b.h))
+        const byId = new Map(packedPinned.map(b => [b.id, b]))
+        p.blocks = p.blocks.map(b => {
+          if (byId.has(b.id)) return byId.get(b.id)
+          return b.y < pinnedBottom ? { ...b, y: b.y + pinnedBottom } : b
+        })
+      } else {
+        p.blocks = p.blocks.map(b => b.id === nb.id ? nb : b)
+      }
+    })
+    if (pinnedNow) reveal(nb.id)
+  }
+  const printPage = () => {
+    if (!page) return
+    setPrintedAt(new Date().toLocaleString('id-ID', { dateStyle: 'long', timeStyle: 'short' }))
+    const run = () => {
+      const prev = document.title
+      const label = isMenuView ? page.title : `${menu.title} - ${page.title}`
+      document.title = `Laporan - ${label} - ${today()}`
+      const restore = () => { document.title = prev; removeEventListener('afterprint', restore) }
+      addEventListener('afterprint', restore)
+      window.print()
+      setTimeout(restore, 1500)
+    }
+    if (editing) { setEditing(false); setSel(null); setTimeout(run, 80) }
+    else setTimeout(run, 20)
+  }
+  const searchResults = (() => {
+    const q = query.trim().toLowerCase()
+    if (!q) return []
+    const out = []
+    const scanBlocks = (blocks, pageRef, ctx) => {
+      for (const b of blocks || []) {
+        if (b.type === 'links') {
+          for (const raw of b.links || []) {
+            const [label, url, kind, note] = normLink(raw)
+            if (!url) continue
+            if (`${label} ${url} ${note} ${b.title || ''}`.toLowerCase().includes(q)) {
+              out.push({ key: `${pageRef.id}-${b.id}-${label}-${url}`, type: 'link', title: label || url, sub: `${ctx} · ${LINK_KINDS[kind].label}`, href: safeHref(url), pageId: pageRef.id, ico: LINK_KINDS[kind].ico })
+            }
+          }
+        } else if (b.type !== 'empty') {
+          const hay = `${b.title || ''} ${b.text || ''} ${b.body || ''}`.toLowerCase()
+          if (hay.includes(q)) out.push({ key: `${pageRef.id}-${b.id}`, type: 'block', title: b.title || b.text || 'Blok', sub: ctx, pageId: pageRef.id, ico: TYPES[b.type]?.ico || 'doc' })
+        }
+      }
+    }
+    for (const [scope, list] of [['Ruang Bersama', sharedMenus], [own ? 'Portal Saya' : `Portal ${owner.name}`, menus]]) {
+      for (const m of list) {
+        if (m.title.toLowerCase().includes(q)) out.push({ key: m.id, type: 'page', title: m.title, sub: scope, pageId: m.id, ico: m.icon || 't_grid' })
+        scanBlocks(m.blocks, m, `${scope} / ${m.title}`)
+        for (const p of m.pages || []) {
+          if (p.title.toLowerCase().includes(q)) out.push({ key: p.id, type: 'page', title: p.title, sub: `${scope} / ${m.title}`, pageId: p.id, ico: p.icon || 'doc' })
+          scanBlocks(p.blocks, p, `${scope} / ${m.title} / ${p.title}`)
+        }
+      }
+    }
+    return out.slice(0, 14)
+  })()
   // A row preset drops n empty slots side by side under everything else; each slot is then filled with a block type.
   const bottom = p => Math.max(0, ...p.blocks.map(b => b.y + b.h))
   // New content lands at the bottom, so bring it into view instead of adding it silently off-screen.
@@ -153,6 +320,27 @@ export default function App() {
   const addBlock = type => { const id = uid(); editPage(p => { const { w, h } = TYPES[type]; p.blocks.push({ id, type, ...freeSpot(p.blocks, w, h), w, h, ...TYPES[type].make() }) }); setSel(id); reveal(id) }
   const fillSlot = (slotId, type) => { editPage(p => { p.blocks = p.blocks.map(b => b.id === slotId ? { id: b.id, x: b.x, y: b.y, w: b.w, type, ...TYPES[type].make(), // graphics shrink to their natural height; content keeps the slot size
         h: TYPES[type].group === 'grafis' ? Math.min(b.h, TYPES[type].h) : b.h } : b) }); setSel(slotId) }
+
+  const renderNavTree = (list, scope, editableScope) => list.map(m => (
+    <nav key={m.id}>
+      <div className={'menu-title' + (m.id === page?.id ? ' active' : m.id === menu?.id ? ' current' : '')} role="button" tabIndex={0} onClick={() => { setPageId(m.id); closed.has(m.id) && toggle(m.id) }} onKeyDown={e => e.key === 'Enter' && setPageId(m.id)}>
+        <span className="chevbtn" role="button" tabIndex={0} aria-expanded={!closed.has(m.id)} aria-label={(closed.has(m.id) ? 'Buka ' : 'Tutup ') + m.title} onClick={e => { e.stopPropagation(); toggle(m.id) }} onKeyDown={e => { if (e.key === 'Enter') { e.stopPropagation(); toggle(m.id) } }}><span className={'chev' + (closed.has(m.id) ? '' : ' open')} /></span>
+        {m.icon && <NavIcon item={m} own={editableScope} label="menu" onPick={() => setIconTarget({ scope, kind: 'menu', id: m.id })} />}
+        {editableScope ? <Editable value={m.title} onSave={t => saveFor(scope)(ms => { ms.find(x => x.id === m.id).title = t })} /> : <span>{m.title}</span>}
+        {editableScope && !m.icon && <NavIcon item={m} own label="menu" onPick={() => setIconTarget({ scope, kind: 'menu', id: m.id })} />}
+        {editableScope && <button className="x" title="Hapus menu" onClick={e => { e.stopPropagation(); ask(`Hapus menu ${m.title}?`, 'Semua sub menu dan isinya ikut terhapus.', () => saveFor(scope)(ms => ms.splice(ms.findIndex(x => x.id === m.id), 1))) }}>&times;</button>}
+      </div>
+      {!closed.has(m.id) && <div className="subs">{(m.pages || []).map(p => (
+        <div key={p.id} className={'item' + (p.id === page?.id ? ' active' : '')} onClick={() => setPageId(p.id)}>
+          {p.icon && <NavIcon item={p} own={editableScope} label="sub menu" onPick={() => setIconTarget({ scope, kind: 'page', menuId: m.id, id: p.id })} />}
+          {editableScope ? <Editable value={p.title} onSave={t => saveFor(scope)(ms => { ms.find(x => x.id === m.id).pages.find(q => q.id === p.id).title = t })} /> : <span>{p.title}</span>}
+          {editableScope && !p.icon && <NavIcon item={p} own label="sub menu" onPick={() => setIconTarget({ scope, kind: 'page', menuId: m.id, id: p.id })} />}
+          {editableScope && <button className="x" title="Hapus sub menu" onClick={e => { e.stopPropagation(); ask(`Hapus ${p.title}?`, 'Semua blok di halaman ini ikut terhapus.', () => saveFor(scope)(ms => { const x = ms.find(x => x.id === m.id); x.pages = x.pages.filter(q => q.id !== p.id) })) }}>&times;</button>}
+        </div>
+      ))}
+      {editableScope && <AddInline label="+ Sub menu" placeholder="Nama sub menu" onAdd={t => addPage(m.id, t, scope)} />}</div>}
+    </nav>
+  ))
 
   return (
     <UserCtx.Provider value={user}>
@@ -165,33 +353,47 @@ export default function App() {
       {navOpen && <div className="scrim" onClick={() => setNavOpen(false)} />}
       <aside>
         <div className="brand"><span className="brand-mark" aria-hidden="true">S</span><span className="brand-text">SKMI Group<small>{own ? 'Portal internal' : `Portal ${owner.name}`}</small></span></div>
-        {user.admin && <label className="viewas">Lihat portal akun
+        <div className="navsearch">
+          <Icon name="search" className="navsearch-ico" />
+          <input ref={searchRef} type="search" value={query} onChange={e => setQuery(e.target.value)} placeholder="Cari Drive, menu... (Ctrl+K)" aria-label="Cari link Drive, menu, atau halaman" onKeyDown={e => e.key === 'Escape' && setQuery('')} />
+        </div>
+        {user.admin && !query.trim() && <label className="viewas">Lihat portal akun
           <select value={ownerId} onChange={e => { setViewId(e.target.value); setPageId(null) }}>
             {(people.length ? people : [user]).map(u => <option key={u.id} value={u.id}>{u.name} ({u.division})</option>)}
           </select>
         </label>}
         <div className="navs" onClick={e => e.target.closest('.item, .menu-title') && !e.target.closest('.chevbtn, .x, .navico-btn, input') && setNavOpen(false)}>
-          {menus.map(m => (
-            <nav key={m.id}>
-              <div className={'menu-title' + (m.id === page?.id ? ' active' : m.id === menu?.id ? ' current' : '')} role="button" tabIndex={0} onClick={() => { setPageId(m.id); closed.has(m.id) && toggle(m.id) }} onKeyDown={e => e.key === 'Enter' && setPageId(m.id)}>
-                <span className="chevbtn" role="button" tabIndex={0} aria-expanded={!closed.has(m.id)} aria-label={(closed.has(m.id) ? 'Buka ' : 'Tutup ') + m.title} onClick={e => { e.stopPropagation(); toggle(m.id) }} onKeyDown={e => { if (e.key === 'Enter') { e.stopPropagation(); toggle(m.id) } }}><span className={'chev' + (closed.has(m.id) ? '' : ' open')} /></span>
-                {m.icon && <NavIcon item={m} own={own} label="menu" onPick={() => setIconTarget({ kind: 'menu', id: m.id })} />}
-                {own ? <Editable value={m.title} onSave={t => save(ms => { ms.find(x => x.id === m.id).title = t })} /> : <span>{m.title}</span>}
-                {own && !m.icon && <NavIcon item={m} own label="menu" onPick={() => setIconTarget({ kind: 'menu', id: m.id })} />}
-                {own && <button className="x" title="Hapus menu" onClick={e => { e.stopPropagation(); ask(`Hapus menu ${m.title}?`, 'Semua sub menu dan isinya ikut terhapus.', () => save(ms => ms.splice(ms.findIndex(x => x.id === m.id), 1))) }}>&times;</button>}
-              </div>
-              {!closed.has(m.id) && <div className="subs">{m.pages.map(p => (
-                <div key={p.id} className={'item' + (p.id === page?.id ? ' active' : '')} onClick={() => setPageId(p.id)}>
-                  {p.icon && <NavIcon item={p} own={own} label="sub menu" onPick={() => setIconTarget({ kind: 'page', menuId: m.id, id: p.id })} />}
-                  {own ? <Editable value={p.title} onSave={t => save(ms => { ms.find(x => x.id === m.id).pages.find(q => q.id === p.id).title = t })} /> : <span>{p.title}</span>}
-                  {own && !p.icon && <NavIcon item={p} own label="sub menu" onPick={() => setIconTarget({ kind: 'page', menuId: m.id, id: p.id })} />}
-                  {own && <button className="x" title="Hapus sub menu" onClick={e => { e.stopPropagation(); ask(`Hapus ${p.title}?`, 'Semua blok di halaman ini ikut terhapus.', () => save(ms => { const x = ms.find(x => x.id === m.id); x.pages = x.pages.filter(q => q.id !== p.id) })) }}>&times;</button>}
-                </div>
-              ))}
-              {own && <AddInline label="+ Sub menu" placeholder="Nama sub menu" onAdd={t => addPage(m.id, t)} />}</div>}
-            </nav>
-          ))}
-          {own && <AddInline label="+ Menu baru" placeholder="Nama menu, misal HRD GA" onAdd={addMenu} strong />}
+          {query.trim() ? (
+            <div className="searchres">
+              {!searchResults.length ? <small className="navhint">Tidak ada hasil untuk "{query.trim()}".</small>
+                : searchResults.map(r => r.type === 'link' ? (
+                  <div key={r.key} className="searchrow">
+                    <a className="searchlink" href={r.href} target="_blank" rel="noopener noreferrer" onClick={() => setNavOpen(false)}>
+                      <Icon name={r.ico} className="navico" />
+                      <span><b>{r.title}</b><small>{r.sub}</small></span>
+                      <Icon name="ext" className="navico-sm" />
+                    </a>
+                    <button type="button" className="ghost xs searchgo" title="Buka halaman" onClick={() => { setPageId(r.pageId); setQuery(''); setNavOpen(false) }}>Lihat</button>
+                  </div>
+                ) : (
+                  <button key={r.key} type="button" className="searchitem" onClick={() => { setPageId(r.pageId); setQuery(''); setNavOpen(false) }}>
+                    <Icon name={r.ico} className="navico" />
+                    <span><b>{r.title}</b><small>{r.sub}</small></span>
+                  </button>
+                ))}
+            </div>
+          ) : <>
+            {(sharedMenus.length > 0 || sharedCanEdit) && <div className="navsec">
+              <div className="navsec-head"><small>Ruang Bersama</small></div>
+              {renderNavTree(sharedMenus, 'shared', sharedCanEdit)}
+              {sharedCanEdit && <AddInline label="+ Menu bersama" placeholder="Misal Drive Perusahaan" onAdd={t => addMenu(t, 'shared')} />}
+            </div>}
+            <div className="navsec">
+              <div className="navsec-head"><small>{own ? 'Portal Saya' : `Portal ${owner.name}`}</small></div>
+              {renderNavTree(menus, 'personal', own)}
+              {own && <AddInline label="+ Menu baru" placeholder="Nama menu, misal HRD GA" onAdd={t => addMenu(t, 'personal')} strong />}
+            </div>
+          </>}
         </div>
         <div className="sysnav" aria-label="Pengaturan">
           <small>Pengaturan</small>
@@ -202,12 +404,12 @@ export default function App() {
         <div className="me">
           <span className="avatar" aria-hidden="true">{initials(user.name)}</span>
           <div className="me-text"><b>{user.name}</b><small>{user.admin ? 'Administrator' : user.division}</small></div>
-          <button className="ghost xs" onClick={() => { flush(); api('/logout', { method: 'POST' }).catch(() => {}); setToken(null); setUser(null); setViewId(null); setSys(null); setSpaces({}); setPageIdRaw(null) }}>Keluar</button>
+          <button className="ghost xs" onClick={() => { flush(); flushShared(); api('/logout', { method: 'POST' }).catch(() => {}); setToken(null); setUser(null); setViewId(null); setSys(null); setSpaces({}); setSharedMenus([]); setPageIdRaw(null) }}>Keluar</button>
         </div>
       </aside>
 
       <main>
-        {sys === 'menu' ? <MenuManager menus={menus} save={save} ask={ask} go={setPageId} canEdit={own} ownerName={owner.name} />
+        {sys === 'menu' ? <MenuManager menus={menus} save={save} sharedMenus={sharedMenus} saveShared={saveShared} canEditShared={sharedCanEdit} divisions={meta.divisions || []} ask={ask} go={setPageId} canEdit={own} ownerName={owner.name} />
         : sys === 'sources' && user.admin ? <SourcesPage ask={ask} goUsers={() => setSys('users')} onChanged={() => { clearSourceCache(); reloadMeta() }} />
         : sys === 'users' && user.admin ? <UsersPage me={user} ask={ask} onChanged={(list, isSelf) => { setPeople(list); if (isSelf) api('/me').then(r => setUser(r.user)); clearSourceCache(); reloadMeta() }} onDeleted={id => setSpaces(d => { const n = { ...d }; delete n[id]; return n })} />
         : spaceErr ? <div className="start"><p className="err">Susunan menu gagal dimuat: {spaceErr}</p></div>
@@ -216,20 +418,25 @@ export default function App() {
           <div className="start">
             {!own ? <p className="muted">{owner.name} belum menyusun portal.</p>
               : !menu ? <><h2>Buat menu pertama</h2><p className="muted">Menu adalah kelompok, misal HRD GA. Di dalamnya ada sub menu seperti Legalitas atau Timeline.</p>
-                  <AddInline open placeholder="Nama menu, misal HRD GA" onAdd={addMenu} /></>
+                  <AddInline open placeholder="Nama menu, misal HRD GA" onAdd={t => addMenu(t, 'personal')} /></>
               : null}
           </div>
         ) : <>
           <div className="pagehead">
             <div>
               {!isMenuView && <nav className="crumb" aria-label="Lokasi">
+                {isSharedView && <><span className="crumb-tag">Ruang Bersama</span><span aria-hidden="true">/</span></>}
                 <button className="crumb-link" onClick={() => setPageId(menu.id)}>{menu.title}</button>
                 <span aria-hidden="true">/</span><span>{page.title}</span>
               </nav>}
+              {isMenuView && isSharedView && <nav className="crumb" aria-label="Lokasi"><span className="crumb-tag">Ruang Bersama</span></nav>}
               <h1 className="pagetitle">{page.icon && <Icon name={page.icon} className="pageico" />}{page.title}</h1>
               {saveState && <small className={'savestate ' + saveState}>{saveState === 'saving' ? 'Menyimpan...' : 'Gagal menyimpan. Perubahan dicoba lagi saat Anda mengubah sesuatu.'}</small>}
             </div>
-            {own ? <button className={editing ? 'done' : ''} onClick={() => { setEditing(!editing); setSel(null) }}><Icon name={editing ? 'check' : 'gear'} className="btnico" />{editing ? 'Selesai' : 'Edit layout'}</button> : <span className="badge">Hanya lihat</span>}
+            <div className="pagehead-acts">
+              <button type="button" className="ghost" onClick={printPage} title="Cetak halaman ini sebagai laporan PDF"><Icon name="print" className="btnico" />Cetak PDF</button>
+              {canEditCurrent ? <button className={editing ? 'done' : ''} onClick={() => { setEditing(!editing); setSel(null) }}><Icon name={editing ? 'check' : 'gear'} className="btnico" />{editing ? 'Selesai' : 'Edit layout'}</button> : <span className="badge">{isSharedView ? 'Dikelola Admin' : 'Hanya lihat'}</span>}
+            </div>
           </div>
           {isEditing && <div className="palette" role="toolbar" aria-label="Tambah ke kanvas">
             <button className="ghost" onClick={() => setPicker('row')}><Icon name="t_grid" className="btnico" />Tambah baris</button>
@@ -239,15 +446,16 @@ export default function App() {
               {Object.entries(TEMPLATES).map(([k, t]) => <option key={k} value={k}>{t.label}</option>)}
             </select>
           </div>}
-          <Canvas key={page.id} blocks={page.blocks || []} editable={isEditing} ask={ask} subs={menu.pages} go={setPageId} sel={selBlock?.id} onSelect={setSel} onFill={id => setPicker({ fill: id })}
-            onLayout={l => editPage(p => { p.blocks = p.blocks.map(b => { const g = l.find(x => x.i === b.id); return g ? { ...b, x: g.x, y: g.y, w: g.w, h: g.h } : b }) })}
+          <Canvas key={page.id} blocks={page.blocks || []} editable={isEditing} ask={ask} subs={menu.pages || []} go={setPageId} sel={selBlock?.id} onSelect={setSel} onFill={id => setPicker({ fill: id })}
+            onLayout={l => editPage(p => { p.blocks = p.blocks.map(b => { if (b.pinned) return b; const g = l.find(x => x.i === b.id); return g ? { ...b, x: g.x, y: g.y, w: g.w, h: g.h } : b }) })}
             onChange={changeBlock}
             onDelete={id => { editPage(p => { p.blocks = p.blocks.filter(b => b.id !== id) }); setSel(null) }} />
+          <PrintReport page={page} menu={menu} subs={menu.pages || []} isMenuView={isMenuView} isSharedView={isSharedView} owner={owner} user={user} sources={meta.sources || []} printedAt={printedAt} />
         </>}
       </main>
       {!sys && isEditing && selBlock && <div className="inspector" role="complementary" aria-label="Pengaturan blok">
         <div className="inspector-head"><b>Atur blok</b><button className="ghost xs" onClick={() => setSel(null)}>Tutup</button></div>
-        <Block key={selBlock.id} b={selBlock} mode="inspector" subs={menu.pages} go={setPageId} onChange={changeBlock} />
+        <Block key={selBlock.id} b={selBlock} mode="inspector" subs={menu.pages || []} go={setPageId} onChange={changeBlock} />
       </div>}
       {picker && <Picker kind={picker === 'row' ? 'row' : 'block'} onClose={() => setPicker(null)}
         onRow={cols => { addRow(cols); setPicker(null) }}
@@ -290,9 +498,9 @@ const guides = width => { const g = width < 700 ? 4 : 10, col = (width - g * (CO
 
 function Canvas({ blocks: all, editable, onLayout, onChange, onDelete, ask, subs, go, sel, onSelect, onFill }) {
   const { width, containerRef, mounted } = useContainerWidth()
-  // Rule: blocks always float up (vertical compaction) so no row is left empty; empty slots take no space when viewing.
-  const blocks = editable ? all : all.filter(b => b.type !== 'empty')
-  const layout = blocks.map(b => ({ i: b.id, x: b.x, y: b.y, w: b.w, h: b.h, minW: 1, minH: TYPES[b.type]?.minH || 2 }))
+  // Rule: pinned blocks stay at the top; unpinned blocks float up around them (vertical compaction).
+  const blocks = [...(editable ? all : all.filter(b => b.type !== 'empty'))].sort((a, c) => ((c.pinned ? 1 : 0) - (a.pinned ? 1 : 0)) || (a.y - c.y) || (a.x - c.x))
+  const layout = blocks.map(b => ({ i: b.id, x: b.x, y: b.y, w: b.w, h: b.h, minW: 1, minH: TYPES[b.type]?.minH || 2, static: !!b.pinned }))
   const same = l => l.every(g => { const b = blocks.find(x => x.id === g.i); return b && b.x === g.x && b.y === g.y && b.w === g.w && b.h === g.h })
   const render = b => <Block b={b} editable={editable} selected={sel === b.id} onSelect={() => onSelect(b.id)} onFill={() => onFill(b.id)} subs={subs} go={go} onChange={onChange} onDelete={() => b.type === 'empty' ? onDelete(b.id) : ask(`Hapus ${b.title}?`, 'Blok ini akan dihapus dari kanvas.', () => onDelete(b.id))} />
   // Phones keep the laptop layout: same 24 columns and positions, columns just get narrower; text is set smaller.
@@ -304,7 +512,7 @@ function Canvas({ blocks: all, editable, onLayout, onChange, onDelete, ask, subs
         dragConfig={{ enabled: editable, handle: '.drag', cancel: 'button,input,textarea,select,label,a,.stylepanel' }}
         resizeConfig={{ enabled: editable, handles: ['se', 'e', 's', 'w', 'n', 'sw', 'ne', 'nw'] }}
         onLayoutChange={l => editable && !same(l) && onLayout(l)}>
-        {blocks.map(b => <div key={b.id} data-bid={b.id}><BlockGuard>{render(b)}</BlockGuard></div>)}
+        {blocks.map(b => <div key={b.id} data-bid={b.id} data-type={b.type} style={{ '--w': b.w }}><BlockGuard>{render(b)}</BlockGuard></div>)}
       </GridLayout>}
     </div>
   )
@@ -376,8 +584,10 @@ function Block({ b, editable, onChange, onDelete, subs, go, mode = 'canvas', sel
   const framed = !b.frameless
   const style = b.bg && !editing && !ACCENT.has(b.type) ? { background: b.bg, color: b.fg, borderColor: b.bg } : undefined
   return (
-    <section onDoubleClick={editable ? onSelect : undefined} className={'card' + (editing ? ' is-editing' : '') + (selected ? ' selected' : '') + (framed ? '' : ' frameless') + (b.small ? ' small' : '') + (b.bg && !ACCENT.has(b.type) ? ' tinted' : '') + (NOTITLE.has(b.type) && b.type !== 'heading' && b.type !== 'image' ? ' bare-' + b.type : '') + (b.shape ? ' shape-' + b.shape : '') + (editable ? ' drag' : '')} style={style}>
+    <section onDoubleClick={editable ? onSelect : undefined} className={'card' + (editing ? ' is-editing' : '') + (selected ? ' selected' : '') + (b.pinned ? ' pinned' : '') + (framed ? '' : ' frameless') + (b.small ? ' small' : '') + (b.bg && !ACCENT.has(b.type) ? ' tinted' : '') + (NOTITLE.has(b.type) && b.type !== 'heading' && b.type !== 'image' ? ' bare-' + b.type : '') + (b.shape ? ' shape-' + b.shape : '') + (editable && !b.pinned ? ' drag' : '')} style={style}>
+      {editable && b.pinned && <span className="pin-tag" title="Dipin di paling atas"><Icon name="pin" />Dipin di atas</span>}
       {editable && <span className="cardacts">
+        <button type="button" className={'ghost xs pinbtn' + (b.pinned ? ' on' : '')} onClick={() => set({ pinned: !b.pinned })} title={b.pinned ? 'Lepas pin dari atas' : 'Pin ke paling atas'} aria-pressed={!!b.pinned}><Icon name="pin" />{b.pinned ? 'Dipin' : 'Pin ke atas'}</button>
         <button className="ghost xs" onClick={onSelect}>Edit</button>
         <button className="ghost xs danger" onClick={onDelete}>Hapus</button>
       </span>}
@@ -426,8 +636,31 @@ function Block({ b, editable, onChange, onDelete, subs, go, mode = 'canvas', sel
         {b.type === 'text' && (editing ? <textarea value={b.body} onChange={e => set({ body: e.target.value })} placeholder="Tulis catatan" /> : <p className="pre" style={{ textAlign: b.align }}>{b.body || <span className="muted">Kosong. Klik Edit untuk menulis.</span>}</p>)}
 
         {b.type === 'links' && (editing
-          ? <><small className="muted">Satu per baris: Nama | URL</small><textarea value={lines(b.links, ' | ')} onChange={e => set({ links: parse(e.target.value, '|') })} /></>
-          : <ul className="links">{b.links.filter(l => l[1]).map((l, i) => <li key={i}><a href={l[1]} target="_blank" rel="noreferrer">{l[0]}</a></li>)}</ul>)}
+          ? <LinksEditor links={b.links || []} onChange={links => set({ links })} />
+          : (() => {
+              const items = (b.links || []).map(normLink).filter(([, url]) => safeHref(url))
+              return items.length ? (
+                <ul className="drive-links">
+                  {items.map(([label, url, kind, note], i) => {
+                    const href = safeHref(url)
+                    const metaInfo = LINK_KINDS[kind] || LINK_KINDS.link
+                    return (
+                      <li key={i}>
+                        <a className="drive-link" href={href} target="_blank" rel="noopener noreferrer">
+                          <span className={'drive-ico ' + kind}><Icon name={metaInfo.ico} /></span>
+                          <span className="drive-meta">
+                            <b>{label || metaInfo.label}</b>
+                            <small>{note || metaInfo.label}</small>
+                            <span className="drive-url">{href}</span>
+                          </span>
+                          <Icon name="ext" className="drive-ext" />
+                        </a>
+                      </li>
+                    )
+                  })}
+                </ul>
+              ) : <p className="muted">Belum ada tautan Drive. Klik Edit.</p>
+            })())}
 
         {b.type === 'table' && (editing
           ? <><small className="muted">Baris pertama = header, kolom dipisah ;</small><textarea value={lines(b.rows, ' ; ')} onChange={e => set({ rows: parse(e.target.value, ';') })} /></>
@@ -473,6 +706,7 @@ function StylePanel({ b, set }) {
         </>}
         {b.type === 'image' && <select value={b.fit || 'cover'} onChange={e => set({ fit: e.target.value })} aria-label="Posisi gambar"><option value="cover">Penuhi kotak</option><option value="contain">Tampil utuh</option></select>}
         {!NOTITLE.has(b.type) && <label className="check"><input type="checkbox" checked={!!b.frameless} onChange={e => set({ frameless: e.target.checked })} />Sembunyikan judul</label>}
+        <label className="check"><input type="checkbox" checked={!!b.pinned} onChange={e => set({ pinned: e.target.checked })} />Pin ke paling atas</label>
       </div>
     </div>
   )
@@ -609,6 +843,80 @@ function DataView({ metric, periode }) {
       {m.kind === 'ratio' && <div className="track"><div style={{ width: (v[1] ? v[0] / v[1] * 100 : 0) + '%', background: 'var(--primary)' }} /></div>}
       {m.sub && <small className="muted">{m.sub(d.data)}</small>}
       {foot}
+    </div>
+  )
+}
+
+function LinksEditor({ links, onChange }) {
+  const rows = (links || []).map(normLink)
+  const rowsRef = useRef(rows)
+  rowsRef.current = rows
+  const [busyIdx, setBusyIdx] = useState(null)
+  const [hints, setHints] = useState({})
+  const updateAt = (i, patch) => {
+    const next = rowsRef.current.map((r, k) => k === i ? patch(r) : r)
+    onChange(next)
+  }
+  const detect = async (i, urlVal, forceName = false) => {
+    const href = safeHref(urlVal)
+    if (!href) return
+    setBusyIdx(i)
+    setHints(h => ({ ...h, [i]: '' }))
+    try {
+      const res = await resolveLink(href)
+      const cur = rowsRef.current[i]
+      if (!cur) return
+      const isDefault = !cur[0].trim() || ['Folder Drive', 'Tautan baru', 'Folder'].includes(cur[0].trim())
+      updateAt(i, r => [
+        (res.title && (forceName || isDefault)) ? res.title : r[0],
+        res.url || r[1],
+        res.kind || r[2],
+        r[3],
+      ])
+      if (!res.resolved && res.hint) setHints(h => ({ ...h, [i]: res.hint }))
+    } catch (e) {
+      setHints(h => ({ ...h, [i]: e.message }))
+    } finally {
+      setBusyIdx(cur => cur === i ? null : cur)
+    }
+  }
+  return (
+    <div className="links-ed">
+      {rows.map(([label, url, kind, note], i) => (
+        <div key={i} className="link-row">
+          <div className="link-row-top">
+            <input
+              type="url"
+              placeholder="Tempel link Google Drive / URL..."
+              value={url}
+              onChange={e => { const v = e.target.value; updateAt(i, r => [r[0], v, inferLinkKind(v), r[3]]) }}
+              onPaste={e => {
+                const pasted = e.clipboardData?.getData('text')?.trim()
+                if (pasted) setTimeout(() => detect(i, pasted, false), 40)
+              }}
+              onBlur={e => {
+                const v = e.target.value.trim()
+                if (v && (!label.trim() || ['Folder Drive', 'Tautan baru'].includes(label.trim()))) detect(i, v, false)
+              }}
+            />
+            <button type="button" className="ghost xs" disabled={!safeHref(url) || busyIdx === i} onClick={() => detect(i, url, true)} title="Ambil nama folder/dokumen dari URL">
+              {busyIdx === i ? '...' : 'Ambil nama'}
+            </button>
+          </div>
+          <div className="link-row-mid">
+            <input placeholder="Nama folder / dokumen (contoh: Dokumen)" value={label} onChange={e => { const v = e.target.value; updateAt(i, r => [v, r[1], r[2], r[3]]) }} />
+            <select value={kind} onChange={e => { const v = e.target.value; updateAt(i, r => [r[0], r[1], v, r[3]]) }} aria-label="Jenis tautan">
+              {Object.entries(LINK_KINDS).map(([k, info]) => <option key={k} value={k}>{info.label}</option>)}
+            </select>
+          </div>
+          <div className="link-row-bot">
+            <input placeholder="Keterangan singkat (opsional)" value={note} onChange={e => { const v = e.target.value; updateAt(i, r => [r[0], r[1], r[2], v]) }} />
+            <button type="button" className="ghost xs danger" onClick={() => onChange(rowsRef.current.filter((_, k) => k !== i))} title="Hapus tautan">&times;</button>
+          </div>
+          {hints[i] && <small className="muted link-hint">{hints[i]}</small>}
+        </div>
+      ))}
+      <button type="button" className="ghost xs" onClick={() => onChange([...rows, ['', '', 'folder', '']])}>+ Tambah tautan</button>
     </div>
   )
 }

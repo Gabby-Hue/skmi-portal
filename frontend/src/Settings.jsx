@@ -1,5 +1,4 @@
-// Halaman pengaturan: Kelola menu (semua akun), Sumber data dan Pengguna & akses (admin, lewat backend portal).
-// shortcut: susunan menu masih di localStorage; sumber data, pengguna, dan akses sudah di backend.
+// Halaman pengaturan: Kelola menu (semua akun + ruang bersama admin), Sumber data dan Pengguna & akses (admin).
 import { useCallback, useEffect, useState } from 'react'
 import { Icon } from './graphics'
 import { metricsFor } from './connectors'
@@ -35,64 +34,119 @@ function IconBtn({ icon, label, onClick, disabled, danger }) {
 const UP = <span className="arw up" aria-hidden="true" />, DOWN = <span className="arw" aria-hidden="true" />
 
 /* ---------- Kelola menu ---------- */
-export function MenuManager({ menus, save, ask, go, canEdit, ownerName }) {
+function MenuTreeCard({ title, emptyText, menus, save, ask, go, canEdit, addPlaceholder, addLabel, divisions, showDivisions }) {
   const [newMenu, setNewMenu] = useState('')
   const blocksOf = p => (p.blocks || []).filter(b => b.type !== 'empty').length
-  const addMenu = e => { e.preventDefault(); const t = newMenu.trim(); if (!t) return; save(ms => ms.push({ id: uid(), title: t, pages: [], blocks: [{ id: uid(), type: 'shortcuts', x: 0, y: 0, w: 24, h: 6, title: 'Sub menu' }] })); setNewMenu('') }
+  const addMenu = e => {
+    e.preventDefault()
+    const t = newMenu.trim()
+    if (!t) return
+    save(ms => ms.push({ id: uid(), title: t, ...(showDivisions ? { divisions: [] } : {}), pages: [], blocks: [{ id: uid(), type: 'shortcuts', x: 0, y: 0, w: 24, h: 6, title: 'Sub menu' }] }))
+    setNewMenu('')
+  }
+  const toggleDiv = (i, div) => save(ms => {
+    const cur = Array.isArray(ms[i].divisions) ? ms[i].divisions : []
+    ms[i].divisions = cur.includes(div) ? cur.filter(d => d !== div) : [...cur, div]
+  })
+  return (
+    <div className="set-card">
+      {title && <h2 className="set-sec">{title}</h2>}
+      {!menus.length && <p className="muted">{emptyText}</p>}
+      <ol className="mtree">
+        {menus.map((m, i) => (
+          <li key={m.id}>
+            <div className="mrow is-menu">
+              <Icon name="t_grid" className="mrow-ico" />
+              {canEdit ? <Name value={m.title} label="Nama menu" onSave={t => save(ms => { ms[i].title = t })} /> : <b>{m.title}</b>}
+              <small className="muted mrow-meta">{(m.pages || []).length} sub menu</small>
+              <span className="mrow-acts">
+                <button className="ghost xs" onClick={() => go(m.id)}>Buka</button>
+                {canEdit && <>
+                  <IconBtn icon={UP} label="Naikkan" disabled={i === 0} onClick={() => save(ms => swap(ms, i, i - 1))} />
+                  <IconBtn icon={DOWN} label="Turunkan" disabled={i === menus.length - 1} onClick={() => save(ms => swap(ms, i, i + 1))} />
+                  {!(m.pages || []).length && menus.length > 1 && <select className="xs" value="" aria-label="Jadikan sub menu dari" onChange={e => { const to = e.target.value; to && save(ms => { const [x] = ms.splice(ms.findIndex(q => q.id === m.id), 1); ms.find(q => q.id === to).pages.push({ id: x.id, title: x.title, blocks: (x.blocks || []).filter(b => b.type !== 'shortcuts') }) }) }}>
+                    <option value="">Jadikan sub menu dari</option>
+                    {menus.filter(q => q.id !== m.id).map(q => <option key={q.id} value={q.id}>{q.title}</option>)}
+                  </select>}
+                  <IconBtn icon="×" danger label={'Hapus ' + m.title} onClick={() => ask(`Hapus menu ${m.title}?`, 'Semua sub menu dan isinya ikut terhapus.', () => save(ms => ms.splice(ms.findIndex(q => q.id === m.id), 1)))} />
+                </>}
+              </span>
+            </div>
+            {showDivisions && (
+              <div className="mdivs">
+                <small className="muted">Tampil untuk:</small>
+                {canEdit ? <>
+                  <button type="button" className={'divchip' + (!(m.divisions || []).length ? ' on' : '')} onClick={() => save(ms => { ms[i].divisions = [] })}>Semua divisi</button>
+                  {(divisions || []).map(div => (
+                    <button key={div} type="button" className={'divchip' + ((m.divisions || []).includes(div) ? ' on' : '')} onClick={() => toggleDiv(i, div)}>{div}</button>
+                  ))}
+                </> : <small className="muted">{(m.divisions || []).length ? m.divisions.join(', ') : 'Semua divisi'}</small>}
+              </div>
+            )}
+            {(m.pages || []).length > 0 && <ol className="mtree sub">
+              {m.pages.map((p, j) => (
+                <li key={p.id}><div className="mrow">
+                  <span className="mrow-dot" aria-hidden="true" />
+                  {canEdit ? <Name value={p.title} label="Nama sub menu" onSave={t => save(ms => { ms[i].pages[j].title = t })} /> : <span>{p.title}</span>}
+                  <small className="muted mrow-meta">{blocksOf(p)} blok</small>
+                  <span className="mrow-acts">
+                    <button className="ghost xs" onClick={() => go(p.id)}>Buka</button>
+                    {canEdit && <>
+                      <IconBtn icon={UP} label="Naikkan" disabled={j === 0} onClick={() => save(ms => swap(ms[i].pages, j, j - 1))} />
+                      <IconBtn icon={DOWN} label="Turunkan" disabled={j === m.pages.length - 1} onClick={() => save(ms => swap(ms[i].pages, j, j + 1))} />
+                      <select className="xs" value="" aria-label="Pindahkan" onChange={e => { const to = e.target.value; if (!to) return; save(ms => { const [x] = ms[i].pages.splice(j, 1); if (to === '__menu') ms.splice(i + 1, 0, { id: x.id, title: x.title, ...(showDivisions ? { divisions: [] } : {}), pages: [], blocks: x.blocks || [] }); else ms.find(q => q.id === to).pages.push(x) }) }}>
+                        <option value="">Pindahkan</option>
+                        <option value="__menu">Jadikan menu sendiri</option>
+                        {menus.filter(q => q.id !== m.id).map(q => <option key={q.id} value={q.id}>Ke {q.title}</option>)}
+                      </select>
+                      <IconBtn icon="×" danger label={'Hapus ' + p.title} onClick={() => ask(`Hapus ${p.title}?`, 'Semua blok di halaman ini ikut terhapus.', () => save(ms => { ms[i].pages = ms[i].pages.filter(q => q.id !== p.id) }))} />
+                    </>}
+                  </span>
+                </div></li>
+              ))}
+            </ol>}
+          </li>
+        ))}
+      </ol>
+      {canEdit && <form className="set-add" onSubmit={addMenu}>
+        <input placeholder={addPlaceholder} value={newMenu} onChange={e => setNewMenu(e.target.value)} />
+        <button disabled={!newMenu.trim()}>{addLabel}</button>
+      </form>}
+    </div>
+  )
+}
+
+export function MenuManager({ menus, save, sharedMenus = [], saveShared, canEditShared, divisions = [], ask, go, canEdit, ownerName }) {
   return (
     <>
-      <Head title="Kelola menu" sub={canEdit ? 'Urutkan, ganti nama, pindahkan sub menu, atau jadikan sub menu sebagai menu sendiri.' : `Menu milik ${ownerName}. Hanya pemilik akun yang bisa mengubah.`} />
-      <div className="set-card">
-        {!menus.length && <p className="muted">Belum ada menu.</p>}
-        <ol className="mtree">
-          {menus.map((m, i) => (
-            <li key={m.id}>
-              <div className="mrow is-menu">
-                <Icon name="t_grid" className="mrow-ico" />
-                {canEdit ? <Name value={m.title} label="Nama menu" onSave={t => save(ms => { ms[i].title = t })} /> : <b>{m.title}</b>}
-                <small className="muted mrow-meta">{m.pages.length} sub menu</small>
-                <span className="mrow-acts">
-                  <button className="ghost xs" onClick={() => go(m.id)}>Buka</button>
-                  {canEdit && <>
-                    <IconBtn icon={UP} label="Naikkan" disabled={i === 0} onClick={() => save(ms => swap(ms, i, i - 1))} />
-                    <IconBtn icon={DOWN} label="Turunkan" disabled={i === menus.length - 1} onClick={() => save(ms => swap(ms, i, i + 1))} />
-                    {!m.pages.length && menus.length > 1 && <select className="xs" value="" aria-label="Jadikan sub menu dari" onChange={e => { const to = e.target.value; to && save(ms => { const [x] = ms.splice(ms.findIndex(q => q.id === m.id), 1); ms.find(q => q.id === to).pages.push({ id: x.id, title: x.title, blocks: x.blocks.filter(b => b.type !== 'shortcuts') }) }) }}>
-                      <option value="">Jadikan sub menu dari</option>
-                      {menus.filter(q => q.id !== m.id).map(q => <option key={q.id} value={q.id}>{q.title}</option>)}
-                    </select>}
-                    <IconBtn icon="×" danger label={'Hapus ' + m.title} onClick={() => ask(`Hapus menu ${m.title}?`, 'Semua sub menu dan isinya ikut terhapus.', () => save(ms => ms.splice(ms.findIndex(q => q.id === m.id), 1)))} />
-                  </>}
-                </span>
-              </div>
-              {m.pages.length > 0 && <ol className="mtree sub">
-                {m.pages.map((p, j) => (
-                  <li key={p.id}><div className="mrow">
-                    <span className="mrow-dot" aria-hidden="true" />
-                    {canEdit ? <Name value={p.title} label="Nama sub menu" onSave={t => save(ms => { ms[i].pages[j].title = t })} /> : <span>{p.title}</span>}
-                    <small className="muted mrow-meta">{blocksOf(p)} blok</small>
-                    <span className="mrow-acts">
-                      <button className="ghost xs" onClick={() => go(p.id)}>Buka</button>
-                      {canEdit && <>
-                        <IconBtn icon={UP} label="Naikkan" disabled={j === 0} onClick={() => save(ms => swap(ms[i].pages, j, j - 1))} />
-                        <IconBtn icon={DOWN} label="Turunkan" disabled={j === m.pages.length - 1} onClick={() => save(ms => swap(ms[i].pages, j, j + 1))} />
-                        <select className="xs" value="" aria-label="Pindahkan" onChange={e => { const to = e.target.value; if (!to) return; save(ms => { const [x] = ms[i].pages.splice(j, 1); if (to === '__menu') ms.splice(i + 1, 0, { id: x.id, title: x.title, pages: [], blocks: x.blocks || [] }); else ms.find(q => q.id === to).pages.push(x) }) }}>
-                          <option value="">Pindahkan</option>
-                          <option value="__menu">Jadikan menu sendiri</option>
-                          {menus.filter(q => q.id !== m.id).map(q => <option key={q.id} value={q.id}>Ke {q.title}</option>)}
-                        </select>
-                        <IconBtn icon="×" danger label={'Hapus ' + p.title} onClick={() => ask(`Hapus ${p.title}?`, 'Semua blok di halaman ini ikut terhapus.', () => save(ms => { ms[i].pages = ms[i].pages.filter(q => q.id !== p.id) }))} />
-                      </>}
-                    </span>
-                  </div></li>
-                ))}
-              </ol>}
-            </li>
-          ))}
-        </ol>
-        {canEdit && <form className="set-add" onSubmit={addMenu}>
-          <input placeholder="Nama menu baru, misal Keuangan" value={newMenu} onChange={e => setNewMenu(e.target.value)} />
-          <button disabled={!newMenu.trim()}>Tambah menu</button>
-        </form>}
+      <Head title="Kelola menu" sub={canEdit ? 'Urutkan, ganti nama, pindahkan sub menu, atau atur menu ruang bersama.' : `Menu milik ${ownerName}. Hanya pemilik akun yang bisa mengubah.`} />
+      <div className="set-stack">
+        {(canEditShared || sharedMenus.length > 0) && (
+          <MenuTreeCard
+            title="Ruang Bersama (Drive & Halaman Tim)"
+            emptyText="Belum ada menu ruang bersama. Buat untuk membagikan folder Drive atau SOP ke divisi."
+            menus={sharedMenus}
+            save={saveShared}
+            ask={ask}
+            go={go}
+            canEdit={!!canEditShared}
+            addPlaceholder="Nama menu bersama, misal Drive Perusahaan"
+            addLabel="Tambah menu bersama"
+            divisions={divisions}
+            showDivisions
+          />
+        )}
+        <MenuTreeCard
+          title={canEdit ? 'Menu Pribadi' : `Menu ${ownerName}`}
+          emptyText="Belum ada menu."
+          menus={menus}
+          save={save}
+          ask={ask}
+          go={go}
+          canEdit={canEdit}
+          addPlaceholder="Nama menu baru, misal Keuangan"
+          addLabel="Tambah menu"
+        />
       </div>
     </>
   )

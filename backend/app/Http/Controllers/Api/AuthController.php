@@ -66,6 +66,7 @@ class AuthController extends Controller
         return response()->json([
             'source_types' => config('portal.source_types'),
             'sources' => array_map(fn ($s) => Repo::publicSource($s, false), $sources),
+            'divisions' => Repo::settings()['divisions'],
         ]);
     }
 }

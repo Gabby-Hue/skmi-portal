@@ -238,4 +238,65 @@ class PortalApiTest extends TestCase
                 ->assertStatus(422)->assertJsonPath('error', 'Alamat jaringan internal tidak diizinkan. Pakai alamat publik aplikasinya.');
         }
     }
+
+    public function test_ruang_bersama_disaring_per_divisi_dan_hanya_admin_bisa_ubah(): void
+    {
+        $adm = $this->loginAs('admin', 'admin');
+        $hrd = $this->loginAs('hrd', 'hrd');
+        $fin = $this->loginAs('finance', 'finance');
+
+        $shared = [
+            ['id' => 'sh-all', 'title' => 'Drive Umum', 'divisions' => [], 'pages' => [], 'blocks' => []],
+            ['id' => 'sh-fin', 'title' => 'Drive Finance', 'divisions' => ['Finance'], 'pages' => [], 'blocks' => []],
+        ];
+
+        $this->putJson('/api/shared-spaces', ['menus' => $shared], $this->auth($fin))->assertStatus(403);
+        $this->putJson('/api/shared-spaces', ['menus' => $shared], $this->auth($adm))
+            ->assertOk()
+            ->assertJsonCount(2, 'menus');
+
+        $this->getJson('/api/shared-spaces', $this->auth($hrd))
+            ->assertOk()
+            ->assertJsonPath('can_edit', false)
+            ->assertJsonCount(1, 'menus')
+            ->assertJsonPath('menus.0.title', 'Drive Umum');
+
+        $this->getJson('/api/shared-spaces', $this->auth($fin))
+            ->assertOk()
+            ->assertJsonPath('can_edit', false)
+            ->assertJsonCount(2, 'menus');
+    }
+
+    public function test_resolve_link_mengambil_nama_folder_drive_dan_tolak_internal(): void
+    {
+        Http::fake([
+            'https://drive.google.com/drive/folders/abc123*' => Http::response(
+                '<html><head><title>Dokumen - Google Drive</title></head><body></body></html>',
+                200,
+                ['Content-Type' => 'text/html; charset=utf-8']
+            ),
+            'https://drive.google.com/drive/folders/privat99*' => Http::response(
+                '<html><head><title>Google Drive: Sign-in</title></head><body></body></html>',
+                200,
+                ['Content-Type' => 'text/html; charset=utf-8']
+            ),
+        ]);
+
+        $fin = $this->loginAs('finance', 'finance');
+
+        $this->postJson('/api/links/resolve', ['url' => 'https://drive.google.com/drive/folders/abc123'], $this->auth($fin))
+            ->assertOk()
+            ->assertJsonPath('title', 'Dokumen')
+            ->assertJsonPath('kind', 'folder')
+            ->assertJsonPath('resolved', true);
+
+        $this->postJson('/api/links/resolve', ['url' => 'https://drive.google.com/drive/folders/privat99'], $this->auth($fin))
+            ->assertOk()
+            ->assertJsonPath('title', '')
+            ->assertJsonPath('kind', 'folder')
+            ->assertJsonPath('resolved', false);
+
+        $this->postJson('/api/links/resolve', ['url' => 'http://127.0.0.1/secret'], $this->auth($fin))
+            ->assertStatus(422);
+    }
 }

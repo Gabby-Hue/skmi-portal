@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\Api\AuthController;
+use App\Http\Controllers\Api\LinkController;
 use App\Http\Controllers\Api\SourceController;
 use App\Http\Controllers\Api\SpaceController;
 use App\Http\Controllers\Api\UserController;
@@ -29,10 +30,17 @@ Route::middleware('portal.auth')->group(function () {
     Route::get('/spaces/{userId?}', [SpaceController::class, 'show'])->whereNumber('userId');
     Route::put('/spaces', [SpaceController::class, 'update']);
 
+    // Ruang bersama (folder Drive & halaman standar divisi/perusahaan).
+    Route::get('/shared-spaces', [SpaceController::class, 'sharedIndex']);
+
+    // Deteksi nama folder/dokumen dari URL Drive/web.
+    Route::post('/links/resolve', [LinkController::class, 'resolve'])->middleware('throttle:60,1');
+
     // Data satu sumber untuk blok Data aplikasi; akses divisi dicek di backend. ?periode= dan ?refresh=1.
     Route::get('/sources/{id}/data', [SourceController::class, 'data'])->middleware('throttle:120,1');
 
     Route::middleware(AdminOnly::class)->group(function () {
+        Route::put('/shared-spaces', [SpaceController::class, 'sharedUpdate']);
         Route::get('/sources', [SourceController::class, 'index']);
         Route::post('/sources', [SourceController::class, 'store']);
         Route::post('/sources/test', [SourceController::class, 'test'])->middleware('throttle:20,1');
