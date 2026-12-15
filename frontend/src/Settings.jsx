@@ -203,12 +203,13 @@ export function SourcesPage({ ask, goUsers, onChanged }) {
                 </label>
               </div>
               <div className="src-stats">
-                <div><small className="muted">Status</small><b>{!s.enabled ? <span className="chip bad">Nonaktif</span> : s.type === 'skmi' && !s.url ? <span className="chip warn">Data contoh</span> : s.type === 'skmi' && !s.has_token ? <span className="chip bad">Token kosong</span> : <span className="chip ok">Tersambung</span>}</b></div>
+                <div><small className="muted">Status</small><b>{!s.enabled ? <span className="chip bad">Nonaktif</span> : s.type === 'skmi' && !s.url ? <span className="chip warn">Data contoh</span> : s.type === 'skmi' && !s.has_token ? <span className="chip bad">Token kosong</span> : s.status?.ok === false ? <span className="chip bad">Gagal</span> : s.status?.ok ? <span className="chip ok">Tersambung</span> : <span className="chip warn">Belum dicek</span>}</b></div>
                 <div><small className="muted">Segarkan</small><b>{s.refresh_minutes} mnt</b></div>
                 <div><small className="muted">Akses</small><b>{s.access.length ? s.access.length + ' divisi' : 'Admin'}</b></div>
               </div>
               <div className="field"><span>Alamat</span>
                 <small className="muted src-url">{s.url || (s.builtin ? 'Belum diisi, memakai data contoh' : '-')}</small>
+                {s.enabled && s.url && s.status?.ok === false && <p className="set-err small">{s.status.error}</p>}
                 {s.pack && <small className="muted">Paket endpoint: <code>{s.pack}</code></small>}
               </div>
               <div className="field"><span>Boleh dilihat divisi</span>

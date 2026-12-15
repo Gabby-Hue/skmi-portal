@@ -299,4 +299,21 @@ class PortalApiTest extends TestCase
         $this->postJson('/api/links/resolve', ['url' => 'http://127.0.0.1/secret'], $this->auth($fin))
             ->assertStatus(422);
     }
+
+    public function test_sumber_gagal_tidak_memakai_data_contoh_dan_status_jujur(): void
+    {
+        Cache::flush();
+        $adm = $this->loginAs('admin', 'admin');
+        // Sebelum disambungkan: data contoh
+        $this->getJson('/api/sources/quotation/data', $this->auth($adm))->assertOk()->assertJsonPath('sample', true);
+
+        Http::fake(fn () => throw new \Illuminate\Http\Client\ConnectionException('cURL error 6: Could not resolve host: api-q.contoh.id'));
+        $this->putJson('/api/sources/quotation', ['name' => 'Quotation', 'type' => 'skmi', 'url' => 'https://api-q.contoh.id', 'token' => str_repeat('q', 40)], $this->auth($adm))
+            ->assertOk()->assertJsonPath('source.status.ok', false);
+
+        // Sesudah disambungkan tapi alamat tidak ditemukan: error yang jelas, bukan data contoh
+        $this->getJson('/api/sources/quotation/data', $this->auth($adm))->assertStatus(502)
+            ->assertJsonPath('error', 'Gagal mengambil data "Quotation": Alamat api-q.contoh.id tidak ditemukan di internet. DNS subdomain ini belum diatur, atau alamatnya salah ketik.');
+        $this->postJson('/api/sources/quotation/refresh', [], $this->auth($adm))->assertStatus(422);
+    }
 }

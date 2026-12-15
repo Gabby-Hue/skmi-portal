@@ -1,7 +1,7 @@
 import { execSync, spawn } from 'node:child_process'
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { unlockWithPassphrase } from './env-vault.mjs'
+import { unlockWith, vaultPath } from './env-vault.mjs'
 
 const root = process.cwd()
 const backend = join(root, 'backend')
@@ -41,21 +41,7 @@ if (!existsSync(envFile)) {
 }
 
 // 2. Database ready (auto-create SQLite file when DB_CONNECTION=sqlite) + migrate & seed
-let envText = readFileSync(envFile, 'utf8')
-const vaultFile = join(backend, '.env.vault')
-if (existsSync(vaultFile)) {
-  if (process.env.PORTAL_VAULT_KEY) {
-    try {
-      const keys = unlockWithPassphrase(process.env.PORTAL_VAULT_KEY)
-      console.log(`[setup] Vault terbuka otomatis (${keys.length} kunci).`)
-      envText = readFileSync(envFile, 'utf8')
-    } catch (e) {
-      console.warn('[warn] PORTAL_VAULT_KEY gagal membuka vault:', e.message)
-    }
-  } else if (/^MARKETING_PORTAL_TOKEN=\s*$/m.test(envText)) {
-    console.log('[info] Token tim tersedia di backend/.env.vault. Jalankan "npm run env:unlock" bila ingin data live.')
-  }
-}
+const envText = readFileSync(envFile, 'utf8')
 if (/^DB_CONNECTION=sqlite/m.test(envText)) {
   const dbDir = join(backend, 'database')
   mkdirSync(dbDir, { recursive: true })
@@ -66,6 +52,13 @@ if (/^DB_CONNECTION=sqlite/m.test(envText)) {
 console.log('[setup] Menjalankan migrasi & seeder portal...')
 run(`"${php}" artisan migrate --force`, backend)
 run(`"${php}" artisan db:seed --class=PortalSeeder --force`, backend)
+
+// Token tim: PORTAL_VAULT_KEY=<kunci> npm start menyambungkan sumber otomatis dari backend/sources.vault.
+if (existsSync(vaultPath)) {
+  if (process.env.PORTAL_VAULT_KEY) {
+    try { unlockWith(process.env.PORTAL_VAULT_KEY) } catch (e) { console.warn('[warn] Vault tidak terbuka:', e.message) }
+  } else console.log('[info] Token tim ada di backend/sources.vault. Jalankan "npm run env:unlock" untuk data asli.')
+}
 
 // 3. Frontend dependencies
 if (!existsSync(join(frontend, 'node_modules'))) {

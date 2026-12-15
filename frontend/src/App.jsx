@@ -455,7 +455,7 @@ export default function App() {
       </main>
       {!sys && isEditing && selBlock && <div className="inspector" role="complementary" aria-label="Pengaturan blok">
         <div className="inspector-head"><b>Atur blok</b><button className="ghost xs" onClick={() => setSel(null)}>Tutup</button></div>
-        <Block key={selBlock.id} b={selBlock} mode="inspector" subs={menu.pages || []} go={setPageId} onChange={changeBlock} />
+        <Guard key={selBlock.id} name={selBlock.title}><Block b={selBlock} mode="inspector" subs={menu.pages || []} go={setPageId} onChange={changeBlock} /></Guard>
       </div>}
       {picker && <Picker kind={picker === 'row' ? 'row' : 'block'} onClose={() => setPicker(null)}
         onRow={cols => { addRow(cols); setPicker(null) }}
@@ -466,13 +466,6 @@ export default function App() {
     </MetaCtx.Provider>
     </UserCtx.Provider>
   )
-}
-
-// Satu blok yang error hanya menampilkan pesan di blok itu, halaman lain tetap jalan.
-class BlockGuard extends Component {
-  state = { err: null }
-  static getDerivedStateFromError(err) { return { err } }
-  render() { return this.state.err ? <section className="card"><div className="cardbody"><p className="err small">Blok ini gagal ditampilkan.</p></div></section> : this.props.children }
 }
 
 const initials = n => (n || '').split(/\s+/).filter(Boolean).slice(0, 2).map(x => x[0].toUpperCase()).join('')
@@ -512,7 +505,7 @@ function Canvas({ blocks: all, editable, onLayout, onChange, onDelete, ask, subs
         dragConfig={{ enabled: editable, handle: '.drag', cancel: 'button,input,textarea,select,label,a,.stylepanel' }}
         resizeConfig={{ enabled: editable, handles: ['se', 'e', 's', 'w', 'n', 'sw', 'ne', 'nw'] }}
         onLayoutChange={l => editable && !same(l) && onLayout(l)}>
-        {blocks.map(b => <div key={b.id} data-bid={b.id} data-type={b.type} style={{ '--w': b.w }}><BlockGuard>{render(b)}</BlockGuard></div>)}
+        {blocks.map(b => <div key={b.id} data-bid={b.id} data-type={b.type} style={{ '--w': b.w }}><Guard name={b.title}>{render(b)}</Guard></div>)}
       </GridLayout>}
     </div>
   )
@@ -926,4 +919,15 @@ function LinksEditor({ links, onChange }) {
       <button type="button" className="ghost xs" onClick={() => onChange([...rows, ['', '', 'folder', '']])}>+ Tambah tautan</button>
     </div>
   )
+}
+
+// One broken block (e.g. old saved data that no longer fits) must not blank the whole page.
+class Guard extends Component {
+  state = { err: null }
+  static getDerivedStateFromError(err) { return { err } }
+  componentDidCatch(err) { console.error('Blok gagal ditampilkan:', this.props.name, err) }
+  render() {
+    if (!this.state.err) return this.props.children
+    return <div className="card"><div className="cardbody"><p className="muted">Blok "{this.props.name || 'tanpa judul'}" gagal ditampilkan. Klik Edit layout untuk menghapus atau mengganti datanya.</p></div></div>
+  }
 }
