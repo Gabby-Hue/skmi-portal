@@ -594,7 +594,6 @@ function Block({ b, editable, onChange, onDelete, subs, go, mode = 'canvas', sel
       {(framed || editing) && !NOTITLE.has(b.type) && <div className="cardhead">
         {editing ? <input className="h" value={b.title || ''} onChange={e => set({ title: e.target.value })} aria-label="Judul blok" /> : <h3>{b.title}</h3>}
       </div>}
-      {editing && <StylePanel b={b} set={set} />}
       <div className="cardbody">
         {b.type === 'shape' && (editing
           ? <><select value={b.shape} onChange={e => set({ shape: e.target.value })} aria-label="Bentuk"><option value="rect">Kotak</option><option value="round">Kotak tumpul</option><option value="pill">Kapsul</option><option value="circle">Lingkaran</option></select><input value={b.text} onChange={e => set({ text: e.target.value })} placeholder="Teks di dalam bentuk (opsional)" /></>
@@ -681,6 +680,7 @@ function Block({ b, editable, onChange, onDelete, subs, go, mode = 'canvas', sel
           ? <input placeholder="URL embed (Google Sheet publish, Form, Looker Studio)" value={b.url} onChange={e => set({ url: e.target.value })} />
           : b.url ? <iframe src={b.url} title={b.title} /> : <p className="muted">URL belum diisi. Klik Edit.</p>)}
       </div>
+      {editing && <StylePanel b={b} set={set} />}
       {b.icon && !editing && b.type !== 'sticker' && <Icon name={b.icon} className="bigicon" />}
     </section>
   )
@@ -789,16 +789,23 @@ function NavIcon({ item, own, label, onPick }) {
 }
 
 function IconPicker({ value, onChange, wide }) {
-  return (
-    <div className="iconpicker">
-      <div className="iconpicker-head"><span>Ikon</span><span className="iconpicker-cur">{value ? <><Icon name={value} className="btnico" />{ICON_NAMES[value]}</> : 'Tanpa ikon'}</span></div>
-      <div className={'icon-grid' + (wide ? ' wide' : '')} role="radiogroup" aria-label="Pilih ikon">
-        <button type="button" role="radio" aria-checked={!value} className={'icon-tile' + (!value ? ' on' : '')} onClick={() => onChange(undefined)} title="Tanpa ikon"><Icon name="ico_none" /><span>Tanpa</span></button>
-        {Object.entries(ICON_NAMES).map(([k, l]) => (
-          <button key={k} type="button" role="radio" aria-checked={value === k} className={'icon-tile' + (value === k ? ' on' : '')} onClick={() => onChange(k)} title={l}><Icon name={k} /><span>{l}</span></button>
-        ))}
-      </div>
+  const inner = (
+    <div className={'icon-grid' + (wide ? ' wide' : '')} role="radiogroup" aria-label="Pilih ikon">
+      <button type="button" role="radio" aria-checked={!value} className={'icon-tile' + (!value ? ' on' : '')} onClick={() => onChange(undefined)} title="Tanpa ikon"><Icon name="ico_none" /><span>Tanpa</span></button>
+      {Object.entries(ICON_NAMES).map(([k, l]) => (
+        <button key={k} type="button" role="radio" aria-checked={value === k} className={'icon-tile' + (value === k ? ' on' : '')} onClick={() => onChange(k)} title={l}><Icon name={k} /><span>{l}</span></button>
+      ))}
     </div>
+  )
+  if (wide) return <div className="iconpicker">{inner}</div>
+  return (
+    <details className="iconpicker iconfold">
+      <summary className="iconpicker-head">
+        <span>Ikon</span>
+        <span className="iconpicker-cur">{value ? <><Icon name={value} className="btnico" />{ICON_NAMES[value]}</> : 'Tanpa ikon'}</span>
+      </summary>
+      {inner}
+    </details>
   )
 }
 
