@@ -9,27 +9,40 @@ function portalTokenOk(req) {
 }
 
 // Hadir (luring/daring, bukan izin) mengalahkan izin; izin [TELAT]/[LEMBUR] bukan izin; ditolak diabaikan.
-function portalDayStatus(employeeIds, rows) {
-  const valid = rows.filter((a) => a.approval_status !== 'rejected');
+function dayBreakdown(employeeIds, rows) {
+  const empSet = new Set(employeeIds);
+  const valid = rows.filter((a) => empSet.has(a.user_id) && a.approval_status !== 'rejected');
   const present = new Set(valid.filter((a) => (a.type === 'luring' || a.type === 'daring') && a.session_type !== 'izin_sakit').map((a) => a.user_id));
   const isLeave = (a) => (a.type === 'izin_sakit' || a.session_type === 'izin_sakit') && !/\[(LEMBUR\]|TELAT)/.test(a.reason || '');
-  const leave = new Set(valid.filter((a) => isLeave(a) && !present.has(a.user_id)).map((a) => a.user_id));
+  const leaveByUser = new Map();
+  for (const a of valid) {
+    if (isLeave(a) && !present.has(a.user_id) && !leaveByUser.has(a.user_id)) {
+      leaveByUser.set(a.user_id, a);
+    }
+  }
   return {
     hadir: employeeIds.filter((id) => present.has(id)).length,
-    izin_sakit: employeeIds.filter((id) => leave.has(id)).length,
-    belum_absen: employeeIds.filter((id) => !present.has(id) && !leave.has(id)).length,
+    izin_sakit: employeeIds.filter((id) => leaveByUser.has(id)).length,
+    belum_absen: employeeIds.filter((id) => !present.has(id) && !leaveByUser.has(id)).length,
+    leaveRows: [...leaveByUser.values()],
   };
 }
 
+function portalDayStatus(employeeIds, rows) {
+  const { hadir, izin_sakit, belum_absen } = dayBreakdown(employeeIds, rows);
+  return { hadir, izin_sakit, belum_absen };
+}
+
 {
-  const r = portalDayStatus([1, 2, 3, 4], [
+  const r = dayBreakdown([1, 2, 3, 4], [
     { user_id: 1, type: 'luring', session_type: 'masuk' },
     { user_id: 1, type: 'izin_sakit', session_type: 'izin_sakit', reason: 'sakit' },
-    { user_id: 2, type: 'izin_sakit', session_type: 'izin_sakit', reason: 'cuti' },
+    { user_id: 2, type: 'izin_sakit', session_type: 'izin_sakit', reason: 'cuti', approval_status: 'pending' },
     { user_id: 3, type: 'izin_sakit', session_type: 'izin_sakit', reason: '[TELAT 09:30]' },
     { user_id: 4, type: 'daring', session_type: 'masuk', approval_status: 'rejected' },
   ]);
   console.assert(r.hadir === 1 && r.izin_sakit === 1 && r.belum_absen === 2, 'portalDayStatus', r);
+  console.assert(r.leaveRows.length === 1 && r.leaveRows[0].user_id === 2 && r.leaveRows[0].reason === 'cuti', 'leaveRows', r.leaveRows);
 }
 
 // Baris yang berlaku di tanggal d: absen di tanggal itu, atau izin/sakit beberapa hari yang rentangnya mencakup d
@@ -57,8 +70,12 @@ module.exports.register = (app, pool, { todayWIB, addDays, wibNowNaive }) => {
     try {
       const today = todayWIB();
       const from = addDays(today, -6);
-      const [emps] = await pool.query("SELECT id, department FROM users WHERE role = 'employee'");
+      const [emps] = await pool.query("SELECT id, full_name, department FROM users WHERE role = 'employee'");
       const ids = emps.map((e) => e.id);
+      const empById = new Map(emps.map((e) => [e.id, {
+        nama: e.full_name || 'Tanpa nama',
+        departemen: !e.department || e.department === 'None' ? 'Tanpa departemen' : e.department,
+      }]));
       const [rows] = await pool.query(
         `SELECT a.user_id, a.date, a.type, a.session_type, a.reason, a.approval_status, a.clock_in_time, a.start_date, a.end_date,
                 COALESCE(o.late_deadline, '10:00') AS late_deadline
@@ -72,7 +89,17 @@ module.exports.register = (app, pool, { todayWIB, addDays, wibNowNaive }) => {
       const [[{ pending }]] = await pool.query("SELECT COUNT(*) AS pending FROM attendances WHERE approval_status = 'pending'");
 
       const todayRows = rowsOn(rows, today);
-      const day = portalDayStatus(ids, todayRows);
+      const day = dayBreakdown(ids, todayRows);
+      const approvalLabel = (st) => (st === 'approved' ? 'Disetujui' : st === 'pending' ? 'Menunggu' : (st || '-'));
+      const daftar_izin = day.leaveRows.map((a) => {
+        const emp = empById.get(a.user_id) || { nama: 'Tanpa nama', departemen: 'Tanpa departemen' };
+        return {
+          nama: emp.nama,
+          departemen: emp.departemen,
+          alasan: String(a.reason || '').trim() || '-',
+          status: approvalLabel(a.approval_status),
+        };
+      });
       // Terlambat: absen masuk sesudah batas telat kantor (jam disimpan WIB tanpa zona).
       const late = new Set(todayRows
         .filter((a) => a.session_type === 'masuk' && a.approval_status !== 'rejected' && a.clock_in_time
@@ -89,9 +116,12 @@ module.exports.register = (app, pool, { todayWIB, addDays, wibNowNaive }) => {
       res.json({
         updated_at: wibNowNaive().replace(' ', 'T') + '+07:00',
         total_karyawan: ids.length,
-        ...day,
+        hadir: day.hadir,
+        izin_sakit: day.izin_sakit,
+        belum_absen: day.belum_absen,
         terlambat: ids.filter((id) => late.has(id)).length,
         menunggu_persetujuan: Number(pending),
+        daftar_izin,
         per_departemen: [...depts].map(([nama, list]) => ({ nama, hadir: portalDayStatus(list, todayRows).hadir, total: list.length }))
           .sort((a, b) => b.total - a.total),
         tren_7_hari: [...Array(7)].map((_, i) => {

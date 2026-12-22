@@ -18,6 +18,7 @@ const BUILTIN = {
   'presensi.izin_sakit': { source: 'presensi', label: 'Izin / sakit hari ini', kind: 'number', get: d => d.izin_sakit },
   'presensi.belum_absen': { source: 'presensi', label: 'Belum absen', kind: 'number', get: d => d.belum_absen },
   'presensi.persetujuan': { source: 'presensi', label: 'Pengajuan menunggu persetujuan', kind: 'number', get: d => d.menunggu_persetujuan },
+  'presensi.daftar_izin': { source: 'presensi', label: 'Daftar izin / sakit hari ini', kind: 'list', cols: ['Nama', 'Departemen', 'Alasan', 'Status'], get: d => (d.daftar_izin || []).map(r => [r.nama || '-', r.departemen || '-', r.alasan || '-', r.status || '-']) },
   'presensi.per_departemen': { source: 'presensi', label: 'Kehadiran per departemen', kind: 'list', cols: ['Departemen', 'Hadir', 'Total'], get: d => d.per_departemen.map(r => [r.nama, r.hadir, r.total]) },
   'presensi.tren': { source: 'presensi', label: 'Kehadiran 7 hari terakhir', kind: 'bars', get: d => d.tren_7_hari.map(r => [r.tanggal.slice(5), r.hadir]) },
 
@@ -77,11 +78,20 @@ export const rupiah = n => (n < 0 ? '-Rp ' : 'Rp ') + (Math.abs(n) >= 1e9 ? (Mat
 
 const isNum = v => v !== '' && v !== null && v !== undefined && typeof v !== 'boolean' && !Number.isNaN(Number(v))
 const fmt = n => (Math.abs(n) >= 1e6 ? rupiah(n) : Number(n).toLocaleString('id-ID', { maximumFractionDigits: 2 }))
+const formatCell = v => (v === null || v === undefined || v === '' ? '-' : typeof v === 'number' ? fmt(v) : String(v))
+
+// Field payload yang sudah punya definisi bawaan di BUILTIN agar tidak muncul ganda saat auto-deteksi.
+const BUILTIN_FIELDS = {
+  presensi: new Set(['total_karyawan', 'hadir', 'terlambat', 'izin_sakit', 'belum_absen', 'menunggu_persetujuan', 'daftar_izin', 'per_departemen', 'tren_7_hari']),
+  marketing: new Set(['omset', 'realisasi', 'belum_lunas', 'terbayar_pct', 'target_omset', 'capaian_pct', 'transaksi_deal', 'transaksi_finish', 'sales_total', 'sales_aktif', 'transaksi_per_status', 'customer_baru', 'customer_direct', 'customer_affiliate', 'klik_affiliate', 'aktivitas', 'fee_total', 'fee_dibayar', 'fee_dibayar_pct', 'fee_menunggu', 'biaya_menunggu', 'biaya_total', 'biaya_pengajuan', 'biaya_disetujui', 'biaya_klaim_disetujui', 'biaya_operasional', 'biaya_tak_terduga', 'laba_bersih', 'top_marketing', 'omset_per_cabang', 'omset_per_pt', 'tren_bulanan']),
+  quotation: new Set(['quotation_bulan_ini', 'nilai_quotation_bulan_ini', 'quotation_sukses', 'quotation_sukses_pct', 'draft_quotation', 'draft_invoice', 'piutang', 'piutang_count', 'lewat_tempo', 'lewat_tempo_count', 'lunas_bulan_ini', 'pengajuan_invoice', 'umur_piutang', 'tren_bulanan']),
+}
+const META_FIELDS = new Set(['updated_at', 'periode'])
 
 /**
  * Metrik yang tersedia untuk satu sumber, dibuat dari data aslinya.
- * - Sumber bawaan (presensi, marketing): metrik tetap di atas.
- * - Ringkasan SKMI lain: setiap angka di tingkat atas jadi satu metrik.
+ * - Sumber bawaan (presensi, marketing, quotation): metrik tetap di atas + field tambahan apa pun dari endpoint.
+ * - Ringkasan SKMI lain: setiap angka, daftar/tabel array objek, atau objek ringkasan jadi metrik otomatis.
  * - Tabel (Sheet, CSV, API): jumlah baris, tabel, total tiap kolom angka, grafik batang per kolom teks.
  * Kunci metrik selalu "{idSumber}.{nama}" supaya blok tahu sumbernya.
  */
@@ -90,9 +100,31 @@ export function metricsFor(source, payload) {
   const pre = source.id + '.'
   if (source.kind === 'summary') {
     const fixed = Object.entries(BUILTIN).filter(([k]) => k.startsWith(pre))
-    if (fixed.length) { fixed.forEach(([k, m]) => { out[k] = m }); return out }
+    fixed.forEach(([k, m]) => { out[k] = m })
+    const skip = BUILTIN_FIELDS[source.id]
     const d = payload?.data || {}
-    Object.entries(d).forEach(([f, v]) => { if (isNum(v)) out[pre + 'f:' + f] = { label: label(f), kind: 'number', get: x => Number(x[f]) } })
+    Object.entries(d).forEach(([f, v]) => {
+      if (META_FIELDS.has(f) || skip?.has(f)) return
+      if (isNum(v)) {
+        out[pre + 'f:' + f] = { label: label(f), kind: 'number', get: x => Number(x[f]) }
+      } else if (Array.isArray(v)) {
+        const first = v[0]
+        if (first && typeof first === 'object' && !Array.isArray(first)) {
+          const cols = Object.keys(first).slice(0, 6)
+          out[pre + 'list:' + f] = {
+            label: label(f), kind: 'list', cols: cols.map(label),
+            get: x => (Array.isArray(x[f]) ? x[f] : []).slice(0, 50).map(r => cols.map(c => formatCell(r?.[c]))),
+          }
+        } else if (v.length === 0) {
+          out[pre + 'list:' + f] = { label: label(f), kind: 'list', cols: [], get: () => [] }
+        }
+      } else if (v && typeof v === 'object') {
+        out[pre + 'obj:' + f] = {
+          label: label(f), kind: 'list', cols: ['Keterangan', 'Nilai'],
+          get: x => Object.entries(x[f] && typeof x[f] === 'object' ? x[f] : {}).map(([k, val]) => [label(k), formatCell(val)]),
+        }
+      }
+    })
     return out
   }
   const cols = payload?.columns || [], rows = payload?.rows || []

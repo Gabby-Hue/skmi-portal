@@ -16,11 +16,30 @@ class UserController extends Controller
     public function index()
     {
         $st = Repo::settings();
+        $spaces = PortalSpace::all()->keyBy('user_id');
+        $userMenus = [];
+        foreach ($spaces as $uid => $sp) {
+            $userMenus[(string) $uid] = array_map(fn ($m) => [
+                'id' => (string) ($m['id'] ?? ''),
+                'title' => (string) ($m['title'] ?? ''),
+                'pages_count' => count($m['pages'] ?? []),
+            ], $sp->menus ?? []);
+        }
+        $sharedMenus = array_map(fn ($m) => [
+            'id' => (string) ($m['id'] ?? ''),
+            'title' => (string) ($m['title'] ?? ''),
+            'divisions' => array_values((array) ($m['divisions'] ?? [])),
+            'pages_count' => count($m['pages'] ?? []),
+        ], Store::read('shared_spaces'));
 
         return [
             'users' => User::orderBy('id')->get()->map(fn (User $u) => $u->toPortalArray())->values(),
             'divisions' => $st['divisions'],
             'access' => (object) $st['access'],
+            'shared_menus' => $sharedMenus,
+            'user_menus' => (object) $userMenus,
+            'user_shared_menus' => (object) $st['user_shared_menus'],
+            'user_hidden_menus' => (object) $st['user_hidden_menus'],
         ];
     }
 
@@ -75,9 +94,59 @@ class UserController extends Controller
         $user = User::find($id);
         abort_if(! $user, 404, 'Pengguna tidak ditemukan.');
         abort_if($user->id === $request->attributes->get('portal_user')->id, 422, 'Tidak bisa menghapus akun sendiri.');
+        $uid = (string) $user->id;
         $user->delete(); // token dan susunan menu ikut terhapus (cascade)
+        Store::update('settings', function ($old) use ($uid) {
+            unset($old['user_shared_menus'][$uid], $old['user_hidden_menus'][$uid]);
+
+            return [$old, true];
+        });
 
         return ['ok' => true];
+    }
+
+    /** Simpan daftar menu yang boleh dilihat pengguna tertentu (Ruang Bersama + sembunyikan menu pribadi). */
+    public function menuAccess(Request $request, string $id)
+    {
+        $user = User::find($id);
+        abort_if(! $user, 404, 'Pengguna tidak ditemukan.');
+        abort_if($user->is_admin, 422, 'Admin selalu bisa melihat semua menu.');
+
+        $d = $request->validate([
+            'shared_mode' => ['required', Rule::in(['division', 'custom'])],
+            'shared_menu_ids' => ['nullable', 'array', 'max:200'],
+            'shared_menu_ids.*' => ['required', 'string', 'max:80'],
+            'hidden_menu_ids' => ['nullable', 'array', 'max:200'],
+            'hidden_menu_ids.*' => ['required', 'string', 'max:80'],
+        ]);
+
+        $uid = (string) $user->id;
+        $sharedIds = array_values(array_unique(array_map('strval', $d['shared_menu_ids'] ?? [])));
+        $hiddenIds = array_values(array_unique(array_map('strval', $d['hidden_menu_ids'] ?? [])));
+
+        $st = Store::update('settings', function ($old) use ($uid, $d, $sharedIds, $hiddenIds) {
+            $old['user_shared_menus'] ??= [];
+            $old['user_hidden_menus'] ??= [];
+
+            if ($d['shared_mode'] === 'division') {
+                unset($old['user_shared_menus'][$uid]);
+            } else {
+                $old['user_shared_menus'][$uid] = $sharedIds;
+            }
+
+            if ($hiddenIds) {
+                $old['user_hidden_menus'][$uid] = $hiddenIds;
+            } else {
+                unset($old['user_hidden_menus'][$uid]);
+            }
+
+            return [$old, $old];
+        });
+
+        return [
+            'user_shared_menus' => (object) ($st['user_shared_menus'] ?? []),
+            'user_hidden_menus' => (object) ($st['user_hidden_menus'] ?? []),
+        ];
     }
 
     /** Simpan daftar divisi dan akses sumber per divisi sekaligus. */
@@ -100,7 +169,16 @@ class UserController extends Controller
             if (in_array($src, $ids, true)) $access[$src] = array_values(array_intersect($divs, (array) $list));
         }
 
-        $st = Store::update('settings', fn ($old) => [$n = ['divisions' => $divs, 'access' => $access], $n]);
+        $st = Store::update('settings', function ($old) use ($divs, $access) {
+            $next = [
+                'divisions' => $divs,
+                'access' => $access,
+                'user_shared_menus' => $old['user_shared_menus'] ?? [],
+                'user_hidden_menus' => $old['user_hidden_menus'] ?? [],
+            ];
+
+            return [$next, $next];
+        });
 
         return ['divisions' => $st['divisions'], 'access' => (object) $st['access']];
     }

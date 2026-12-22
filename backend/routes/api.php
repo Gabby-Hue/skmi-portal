@@ -51,6 +51,7 @@ Route::middleware('portal.auth')->group(function () {
         Route::get('/users', [UserController::class, 'index']);
         Route::post('/users', [UserController::class, 'store']);
         Route::put('/users/{id}', [UserController::class, 'update']);
+        Route::put('/users/{id}/menus', [UserController::class, 'menuAccess']);
         Route::delete('/users/{id}', [UserController::class, 'destroy']);
         Route::put('/access', [UserController::class, 'access']);
     });

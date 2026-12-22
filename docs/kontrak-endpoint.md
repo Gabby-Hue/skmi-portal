@@ -26,6 +26,7 @@ Hitungan di endpoint harus memakai aturan yang sama: hadir (luring/daring, bukan
   "izin_sakit": 5,
   "belum_absen": 10,
   "menunggu_persetujuan": 3,
+  "daftar_izin": [{ "nama": "Ahmad Fauzi", "departemen": "Operasional", "alasan": "Sakit demam", "status": "Disetujui" }],
   "per_departemen": [{ "nama": "Operasional", "hadir": 32, "total": 36 }],
   "tren_7_hari": [{ "tanggal": "2026-12-14", "hadir": 71 }]
 }

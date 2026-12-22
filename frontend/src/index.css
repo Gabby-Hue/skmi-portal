@@ -989,6 +989,37 @@ button.xs > .btnico { width: 14px; height: 14px; }
 .src-ico .ico { width: 21px; height: 21px; }
 /* Ikon besar digambar dari kotak 24 unit; garis ditipiskan supaya tidak terlihat tebal saat diperbesar. */
 .bigicon, .sticker { stroke-width: 1.25; }
+
+/* Atur menu per pengguna & tombol edit nama di sidebar */
+.menu-title.active .editbtn:hover { background: var(--primary-50); color: var(--primary); }
+.menu-title:focus-within .x, .item:focus-within .x { opacity: 1; }
+.menu-title.drag-over, .item.drag-over { outline: 2px dashed rgba(255,255,255,.75); outline-offset: -2px; background: rgba(255,255,255,.16); }
+.menu-title.dragging, .item.dragging, .mrow.dragging { opacity: .45; }
+.mrow[draggable="true"] { cursor: grab; }
+.mrow[draggable="true"]:active { cursor: grabbing; }
+.mrow.drag-over { outline: 2px dashed var(--primary); outline-offset: -2px; background: var(--primary-50); }
+.mgrab { display: inline-grid; place-items: center; color: var(--muted); flex: none; opacity: .55; }
+.mrow:hover .mgrab { opacity: 1; color: var(--primary); }
+.mgrab .ico { width: 15px; height: 15px; }
+.dataview td { white-space: normal; word-break: break-word; }
+.card.has-link { cursor: pointer; }
+.card.has-link:hover { border-color: var(--primary); box-shadow: var(--elev-hover); }
+.card-ext { display: inline-grid; place-items: center; color: var(--muted); flex: none; padding: 4px; border-radius: 6px; transition: color .15s, background .15s; }
+.card.has-link:hover .card-ext { color: var(--primary); }
+.card-ext:hover { background: var(--primary-50); }
+.card-ext .ico { width: 15px; height: 15px; }
+.tag-custom { background: #fef3c7; color: #92400e; }
+.tag-muted { background: #f1f5f9; color: var(--muted); }
+.menu-access-sec { display: grid; gap: 8px; padding-top: 8px; border-top: 1px solid var(--line-2); }
+.menu-access-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; color: var(--ink); }
+.menu-access-actions { display: flex; gap: 12px; }
+.menu-access-list { display: grid; gap: 6px; max-height: 220px; overflow: auto; }
+.menu-access-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--r-control); background: #fafbfe; }
+.menu-access-row.checkrow { cursor: pointer; }
+.menu-access-row.checkrow:hover { border-color: var(--primary-100); background: var(--primary-50); }
+.menu-access-row.off { opacity: .65; }
+.menu-access-row > span:first-child { display: grid; gap: 2px; min-width: 0; }
+.menu-access-row > span:first-child b { font-size: .9rem; color: var(--ink); }
 .tile svg, .typeopt svg, .icon-tile svg { stroke-width: 1.6; }
 
 /* ===== Laporan Cetak PDF Formal (gaya tabel/dokumen perusahaan) ===== */

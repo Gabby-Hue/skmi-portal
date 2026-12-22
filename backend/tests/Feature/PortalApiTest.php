@@ -217,8 +217,9 @@ class PortalApiTest extends TestCase
         $adm = $this->loginAs('admin', 'admin');
 
         // Alamat dasar saja; jalur /api/portal/summary ditambahkan otomatis
-        $this->putJson('/api/sources/marketing', ['name' => 'Sistem Marketing', 'type' => 'skmi', 'url' => 'https://api-marketing.contoh.id', 'token' => str_repeat('t', 40)], $this->auth($adm))
-            ->assertOk()->assertJsonPath('source.has_token', true)->assertJsonPath('source.builtin', true)->assertJsonMissingPath('source.token');
+        $this->putJson('/api/sources/marketing', ['name' => 'Sistem Marketing', 'type' => 'skmi', 'url' => 'https://api-marketing.contoh.id', 'web_url' => 'https://marketing.contoh.id', 'token' => str_repeat('t', 40)], $this->auth($adm))
+            ->assertOk()->assertJsonPath('source.has_token', true)->assertJsonPath('source.builtin', true)->assertJsonPath('source.web_url', 'https://marketing.contoh.id')->assertJsonMissingPath('source.token');
+        $this->getJson('/api/meta', $this->auth($adm))->assertOk()->assertJsonFragment(['id' => 'marketing', 'web_url' => 'https://marketing.contoh.id']);
         $this->assertStringNotContainsString(str_repeat('t', 40), \Illuminate\Support\Facades\DB::table('portal_settings')->where('key', 'sources')->value('value'));
 
         $this->getJson('/api/sources/marketing/data', $this->auth($adm))->assertOk()->assertJsonPath('sample', false)->assertJsonPath('data.omset', 9);
@@ -315,5 +316,78 @@ class PortalApiTest extends TestCase
         $this->getJson('/api/sources/quotation/data', $this->auth($adm))->assertStatus(502)
             ->assertJsonPath('error', 'Gagal mengambil data "Quotation": Alamat api-q.contoh.id tidak ditemukan di internet. DNS subdomain ini belum diatur, atau alamatnya salah ketik.');
         $this->postJson('/api/sources/quotation/refresh', [], $this->auth($adm))->assertStatus(422);
+    }
+
+    public function test_admin_atur_akses_menu_per_pengguna(): void
+    {
+        $adm = $this->loginAs('admin', 'admin');
+        $hrdToken = $this->loginAs('hrd', 'hrd');
+        $finToken = $this->loginAs('finance', 'finance');
+
+        $hrd = User::where('username', 'hrd')->firstOrFail();
+        $adminUser = User::where('username', 'admin')->firstOrFail();
+
+        $shared = [
+            ['id' => 'sh-umum', 'title' => 'Drive Umum', 'divisions' => [], 'pages' => [], 'blocks' => []],
+            ['id' => 'sh-fin', 'title' => 'Drive Finance', 'divisions' => ['Finance'], 'pages' => [], 'blocks' => []],
+            ['id' => 'sh-hrd', 'title' => 'Drive HRD', 'divisions' => ['HRD GA'], 'pages' => [], 'blocks' => []],
+        ];
+        $this->putJson('/api/shared-spaces', ['menus' => $shared], $this->auth($adm))->assertOk();
+
+        // Sebelum dikustom: HRD melihat sh-umum & sh-hrd, Finance melihat sh-umum & sh-fin
+        $this->getJson('/api/shared-spaces', $this->auth($hrdToken))->assertOk()->assertJsonCount(2, 'menus');
+        $this->getJson('/api/shared-spaces', $this->auth($finToken))->assertOk()->assertJsonCount(2, 'menus');
+
+        // Non-admin dan target admin ditolak
+        $this->putJson('/api/users/'.$hrd->id.'/menus', ['shared_mode' => 'custom', 'shared_menu_ids' => ['sh-fin']], $this->auth($finToken))->assertStatus(403);
+        $this->putJson('/api/users/'.$adminUser->id.'/menus', ['shared_mode' => 'custom', 'shared_menu_ids' => []], $this->auth($adm))->assertStatus(422);
+
+        // Ambil salah satu menu pribadi HRD untuk disembunyikan
+        $hrdMenus = $this->getJson('/api/spaces', $this->auth($hrdToken))->assertOk()->json('menus');
+        $this->assertGreaterThanOrEqual(2, count($hrdMenus));
+        $hiddenId = $hrdMenus[0]['id'];
+        $visibleId = $hrdMenus[1]['id'];
+
+        // Admin atur custom menu untuk HRD: hanya sh-fin (lintas divisi) + sembunyikan menu pribadi pertama
+        $this->putJson('/api/users/'.$hrd->id.'/menus', [
+            'shared_mode' => 'custom',
+            'shared_menu_ids' => ['sh-fin'],
+            'hidden_menu_ids' => [$hiddenId],
+        ], $this->auth($adm))->assertOk();
+
+        $this->getJson('/api/shared-spaces', $this->auth($hrdToken))
+            ->assertOk()
+            ->assertJsonCount(1, 'menus')
+            ->assertJsonPath('menus.0.id', 'sh-fin');
+
+        // Menu pribadi yang disembunyikan tidak muncul saat HRD membuka /api/spaces
+        $afterHide = $this->getJson('/api/spaces', $this->auth($hrdToken))->assertOk()->json('menus');
+        $this->assertNotContains($hiddenId, array_column($afterHide, 'id'));
+        $this->assertContains($visibleId, array_column($afterHide, 'id'));
+
+        // Saat HRD menyimpan menu yang terlihat, menu yang disembunyikan admin tidak terhapus
+        $this->putJson('/api/spaces', ['menus' => $afterHide], $this->auth($hrdToken))->assertOk();
+        $this->getJson('/api/spaces/'.$hrd->id, $this->auth($adm))
+            ->assertOk()
+            ->assertJsonCount(count($hrdMenus), 'menus');
+
+        // Mengubah akses divisi tidak menghapus aturan menu per pengguna
+        $this->putJson('/api/access', [
+            'divisions' => ['HRD GA', 'Finance', 'Operasional'],
+            'access' => ['presensi' => ['HRD GA'], 'marketing' => ['Finance'], 'quotation' => ['Finance']],
+        ], $this->auth($adm))->assertOk();
+        $this->getJson('/api/users', $this->auth($adm))
+            ->assertOk()
+            ->assertJsonPath('user_shared_menus.'.$hrd->id.'.0', 'sh-fin')
+            ->assertJsonPath('user_hidden_menus.'.$hrd->id.'.0', $hiddenId);
+
+        // Kembalikan HRD ke mode ikuti divisi & tampilkan semua menu pribadi
+        $this->putJson('/api/users/'.$hrd->id.'/menus', [
+            'shared_mode' => 'division',
+            'shared_menu_ids' => [],
+            'hidden_menu_ids' => [],
+        ], $this->auth($adm))->assertOk();
+        $this->getJson('/api/shared-spaces', $this->auth($hrdToken))->assertOk()->assertJsonCount(2, 'menus');
+        $this->getJson('/api/spaces', $this->auth($hrdToken))->assertOk()->assertJsonCount(count($hrdMenus), 'menus');
     }
 }

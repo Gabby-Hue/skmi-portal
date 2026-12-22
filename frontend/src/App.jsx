@@ -4,6 +4,7 @@ import 'react-grid-layout/css/styles.css'
 import { PERIODS, evalMetric, fmt, metricsFor, rupiah, sourceOf } from './connectors'
 import { api, clearSourceCache, getToken, resolveLink, setToken, sourceData } from './api'
 import { SYS_PAGES, MenuManager, SourcesPage, UsersPage } from './Settings'
+import { moveNavItem } from './navOrder'
 import PrintReport from './PrintReport'
 
 // The signed-in user, so blocks can hide data sources the role may not see.
@@ -137,6 +138,9 @@ export default function App() {
     addEventListener('scroll', on, { passive: true }); return () => removeEventListener('scroll', on)
   }, [])
   const [dialog, setDialog] = useState(null)
+  const [renamingId, setRenamingId] = useState(null)
+  const [dragNav, setDragNav] = useState(null) // { scope, kind: 'menu'|'page', id, menuId? }
+  const [dragOver, setDragOver] = useState(null) // { scope, kind, id }
   const [closed, setClosed] = useState(new Set()) // collapsed menus in the sidebar
   const toggle = id => setClosed(s => { const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n })
   const ask = (title, body, run) => setDialog({ title, body, run })
@@ -321,26 +325,52 @@ export default function App() {
   const fillSlot = (slotId, type) => { editPage(p => { p.blocks = p.blocks.map(b => b.id === slotId ? { id: b.id, x: b.x, y: b.y, w: b.w, type, ...TYPES[type].make(), // graphics shrink to their natural height; content keeps the slot size
         h: TYPES[type].group === 'grafis' ? Math.min(b.h, TYPES[type].h) : b.h } : b) }); setSel(slotId) }
 
-  const renderNavTree = (list, scope, editableScope) => list.map(m => (
+  const renderNavTree = (list, scope, editableScope) => list.map(m => {
+    const canDragMenu = editableScope && renamingId !== m.id
+    const isMenuOver = dragOver?.scope === scope && dragOver?.kind === 'menu' && dragOver?.id === m.id
+    return (
     <nav key={m.id}>
-      <div className={'menu-title' + (m.id === page?.id ? ' active' : m.id === menu?.id ? ' current' : '')} role="button" tabIndex={0} onClick={() => { setPageId(m.id); closed.has(m.id) && toggle(m.id) }} onKeyDown={e => e.key === 'Enter' && setPageId(m.id)}>
+      <div
+        draggable={canDragMenu}
+        onDragStart={canDragMenu ? e => { if (e.target.closest('input, button')) { e.preventDefault(); return } setDragNav({ scope, kind: 'menu', id: m.id }); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', m.id) } : undefined}
+        onDragOver={canDragMenu && dragNav?.scope === scope && dragNav.id !== m.id && !(dragNav.kind === 'page' && dragNav.menuId === m.id) ? e => { e.preventDefault(); setDragOver({ scope, kind: 'menu', id: m.id }) } : undefined}
+        onDragLeave={() => { if (isMenuOver) setDragOver(null) }}
+        onDrop={canDragMenu && dragNav?.scope === scope ? e => { e.preventDefault(); saveFor(scope)(ms => moveNavItem(ms, dragNav, { kind: 'menu', id: m.id })); setDragNav(null); setDragOver(null) } : undefined}
+        onDragEnd={() => { setDragNav(null); setDragOver(null) }}
+        className={'menu-title' + (m.id === page?.id ? ' active' : m.id === menu?.id ? ' current' : '') + (isMenuOver ? ' drag-over' : '') + (dragNav?.scope === scope && dragNav?.kind === 'menu' && dragNav?.id === m.id ? ' dragging' : '')}
+        role="button" tabIndex={0} onClick={() => { setPageId(m.id); closed.has(m.id) && toggle(m.id) }} onKeyDown={e => e.key === 'Enter' && setPageId(m.id)}>
         <span className="chevbtn" role="button" tabIndex={0} aria-expanded={!closed.has(m.id)} aria-label={(closed.has(m.id) ? 'Buka ' : 'Tutup ') + m.title} onClick={e => { e.stopPropagation(); toggle(m.id) }} onKeyDown={e => { if (e.key === 'Enter') { e.stopPropagation(); toggle(m.id) } }}><span className={'chev' + (closed.has(m.id) ? '' : ' open')} /></span>
         {m.icon && <NavIcon item={m} own={editableScope} label="menu" onPick={() => setIconTarget({ scope, kind: 'menu', id: m.id })} />}
-        {editableScope ? <Editable value={m.title} onSave={t => saveFor(scope)(ms => { ms.find(x => x.id === m.id).title = t })} /> : <span>{m.title}</span>}
-        {editableScope && !m.icon && <NavIcon item={m} own label="menu" onPick={() => setIconTarget({ scope, kind: 'menu', id: m.id })} />}
-        {editableScope && <button className="x" title="Hapus menu" onClick={e => { e.stopPropagation(); ask(`Hapus menu ${m.title}?`, 'Semua sub menu dan isinya ikut terhapus.', () => saveFor(scope)(ms => ms.splice(ms.findIndex(x => x.id === m.id), 1))) }}><Icon name="close" /></button>}
+        {editableScope ? <Editable value={m.title} active={renamingId === m.id} onStart={() => setRenamingId(m.id)} onStop={() => setRenamingId(null)} onSave={t => saveFor(scope)(ms => { ms.find(x => x.id === m.id).title = t })} /> : <span>{m.title}</span>}
+        {editableScope && !m.icon && renamingId !== m.id && <NavIcon item={m} own label="menu" onPick={() => setIconTarget({ scope, kind: 'menu', id: m.id })} />}
+        {editableScope && renamingId !== m.id && <button type="button" className="x editbtn" title="Ubah nama menu" aria-label={'Ubah nama ' + m.title} onClick={e => { e.stopPropagation(); setRenamingId(m.id) }}><Icon name="edit" /></button>}
+        {editableScope && renamingId !== m.id && <button className="x" title="Hapus menu" aria-label={'Hapus ' + m.title} onClick={e => { e.stopPropagation(); ask(`Hapus menu ${m.title}?`, 'Semua sub menu dan isinya ikut terhapus.', () => saveFor(scope)(ms => ms.splice(ms.findIndex(x => x.id === m.id), 1))) }}><Icon name="close" /></button>}
       </div>
-      {!closed.has(m.id) && <div className="subs">{(m.pages || []).map(p => (
-        <div key={p.id} className={'item' + (p.id === page?.id ? ' active' : '')} onClick={() => setPageId(p.id)}>
+      {!closed.has(m.id) && <div className="subs">{(m.pages || []).map(p => {
+        const canDragPage = editableScope && renamingId !== p.id
+        const isPageOver = dragOver?.scope === scope && dragOver?.kind === 'page' && dragOver?.id === p.id
+        return (
+        <div key={p.id}
+          draggable={canDragPage}
+          onDragStart={canDragPage ? e => { e.stopPropagation(); if (e.target.closest('input, button')) { e.preventDefault(); return } setDragNav({ scope, kind: 'page', menuId: m.id, id: p.id }); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', p.id) } : undefined}
+          onDragOver={canDragPage && dragNav?.scope === scope && dragNav?.kind === 'page' && dragNav.id !== p.id ? e => { e.preventDefault(); e.stopPropagation(); setDragOver({ scope, kind: 'page', id: p.id }) } : undefined}
+          onDragLeave={() => { if (isPageOver) setDragOver(null) }}
+          onDrop={canDragPage && dragNav?.scope === scope && dragNav?.kind === 'page' ? e => { e.preventDefault(); e.stopPropagation(); saveFor(scope)(ms => moveNavItem(ms, dragNav, { kind: 'page', menuId: m.id, id: p.id })); setDragNav(null); setDragOver(null) } : undefined}
+          onDragEnd={() => { setDragNav(null); setDragOver(null) }}
+          className={'item' + (p.id === page?.id ? ' active' : '') + (isPageOver ? ' drag-over' : '') + (dragNav?.scope === scope && dragNav?.kind === 'page' && dragNav?.id === p.id ? ' dragging' : '')}
+          onClick={() => setPageId(p.id)}>
           {p.icon && <NavIcon item={p} own={editableScope} label="sub menu" onPick={() => setIconTarget({ scope, kind: 'page', menuId: m.id, id: p.id })} />}
-          {editableScope ? <Editable value={p.title} onSave={t => saveFor(scope)(ms => { ms.find(x => x.id === m.id).pages.find(q => q.id === p.id).title = t })} /> : <span>{p.title}</span>}
-          {editableScope && !p.icon && <NavIcon item={p} own label="sub menu" onPick={() => setIconTarget({ scope, kind: 'page', menuId: m.id, id: p.id })} />}
-          {editableScope && <button className="x" title="Hapus sub menu" onClick={e => { e.stopPropagation(); ask(`Hapus ${p.title}?`, 'Semua blok di halaman ini ikut terhapus.', () => saveFor(scope)(ms => { const x = ms.find(x => x.id === m.id); x.pages = x.pages.filter(q => q.id !== p.id) })) }}><Icon name="close" /></button>}
+          {editableScope ? <Editable value={p.title} active={renamingId === p.id} onStart={() => setRenamingId(p.id)} onStop={() => setRenamingId(null)} onSave={t => saveFor(scope)(ms => { ms.find(x => x.id === m.id).pages.find(q => q.id === p.id).title = t })} /> : <span>{p.title}</span>}
+          {editableScope && !p.icon && renamingId !== p.id && <NavIcon item={p} own label="sub menu" onPick={() => setIconTarget({ scope, kind: 'page', menuId: m.id, id: p.id })} />}
+          {editableScope && renamingId !== p.id && <button type="button" className="x editbtn" title="Ubah nama sub menu" aria-label={'Ubah nama ' + p.title} onClick={e => { e.stopPropagation(); setRenamingId(p.id) }}><Icon name="edit" /></button>}
+          {editableScope && renamingId !== p.id && <button className="x" title="Hapus sub menu" aria-label={'Hapus ' + p.title} onClick={e => { e.stopPropagation(); ask(`Hapus ${p.title}?`, 'Semua blok di halaman ini ikut terhapus.', () => saveFor(scope)(ms => { const x = ms.find(x => x.id === m.id); x.pages = x.pages.filter(q => q.id !== p.id) })) }}><Icon name="close" /></button>}
         </div>
-      ))}
+        )
+      })}
       {editableScope && <AddInline label="+ Sub menu" placeholder="Nama sub menu" onAdd={t => addPage(m.id, t, scope)} />}</div>}
     </nav>
-  ))
+    )
+  })
 
   return (
     <UserCtx.Provider value={user}>
@@ -513,11 +543,12 @@ function Canvas({ blocks: all, editable, onLayout, onChange, onDelete, ask, subs
   )
 }
 
-function Editable({ value, onSave }) {
-  const [v, setV] = useState(null)
-  if (v === null) return <span className="editable-text" title="Klik dua kali untuk ganti nama" onDoubleClick={e => { e.stopPropagation(); setV(value) }}>{value}</span>
-  const done = () => { v.trim() && v.trim() !== value && onSave(v.trim()); setV(null) }
-  return <input className="inline" autoFocus value={v} onClick={e => e.stopPropagation()} onChange={e => setV(e.target.value)} onBlur={done} onKeyDown={e => { if (e.key === 'Enter') done(); if (e.key === 'Escape') setV(null) }} />
+function Editable({ value, active, onStart, onStop, onSave }) {
+  const [v, setV] = useState(value)
+  useEffect(() => { if (active) setV(value) }, [active, value])
+  if (!active) return <span className="editable-text" title="Klik dua kali atau tekan ikon ubah untuk ganti nama" onDoubleClick={e => { e.stopPropagation(); onStart() }}>{value}</span>
+  const done = () => { v.trim() && v.trim() !== value && onSave(v.trim()); onStop() }
+  return <input className="inline" autoFocus value={v} onClick={e => e.stopPropagation()} onChange={e => setV(e.target.value)} onBlur={done} onKeyDown={e => { if (e.key === 'Enter') done(); if (e.key === 'Escape') onStop() }} />
 }
 
 function AddInline({ label, placeholder, onAdd, open, strong }) {
@@ -580,6 +611,7 @@ function Login({ onLogin }) {
 // mode "canvas" renders the block; mode "inspector" renders the same block's editors in the side panel.
 function Block({ b, editable, onChange, onDelete, subs, go, mode = 'canvas', selected, onSelect, onFill }) {
   const [err, setErr] = useState('')
+  const { sources } = useContext(MetaCtx)
   const editing = mode === 'inspector'
   const set = patch => onChange({ ...b, ...patch })
   const lines = (arr, sep) => arr.map(r => r.join(sep)).join('\n')
@@ -590,10 +622,17 @@ function Block({ b, editable, onChange, onDelete, subs, go, mode = 'canvas', sel
       <button className="x dark" title="Hapus kotak" aria-label="Hapus kotak" onClick={onDelete}><Icon name="close" /></button>
     </div>
   )
+  const dataSource = b.type === 'data' ? sources.find(s => s.id === sourceOf(b.metric)) : null
+  const dataHref = !editable && !editing && b.type === 'data' ? safeHref(b.url || dataSource?.web_url || '') : ''
   const framed = !b.frameless
   const style = b.bg && !editing && !ACCENT.has(b.type) ? { background: b.bg, color: b.fg, borderColor: b.bg } : undefined
   return (
-    <section onDoubleClick={editable ? onSelect : undefined} className={'card' + (editing ? ' is-editing' : '') + (selected ? ' selected' : '') + (b.pinned ? ' pinned' : '') + (framed ? '' : ' frameless') + (b.small ? ' small' : '') + (b.bg && !ACCENT.has(b.type) ? ' tinted' : '') + (NOTITLE.has(b.type) && b.type !== 'heading' && b.type !== 'image' ? ' bare-' + b.type : '') + (b.shape ? ' shape-' + b.shape : '') + (editable && !b.pinned ? ' drag' : '')} style={style}>
+    <section
+      onDoubleClick={editable ? onSelect : undefined}
+      onClick={dataHref ? e => { if (!e.target.closest('button, a, input, select, textarea')) window.open(dataHref, '_blank', 'noopener,noreferrer') } : undefined}
+      title={dataHref ? 'Klik untuk membuka di web asli: ' + dataHref : undefined}
+      className={'card' + (editing ? ' is-editing' : '') + (selected ? ' selected' : '') + (b.pinned ? ' pinned' : '') + (framed ? '' : ' frameless') + (b.small ? ' small' : '') + (b.bg && !ACCENT.has(b.type) ? ' tinted' : '') + (NOTITLE.has(b.type) && b.type !== 'heading' && b.type !== 'image' ? ' bare-' + b.type : '') + (b.shape ? ' shape-' + b.shape : '') + (editable && !b.pinned ? ' drag' : '') + (dataHref ? ' has-link' : '')}
+      style={style}>
       {editable && b.pinned && <span className="pin-tag" title="Dipin di paling atas"><Icon name="pin" />Dipin di atas</span>}
       {editable && <span className="cardacts">
         <button type="button" className={'ghost xs pinbtn' + (b.pinned ? ' on' : '')} onClick={() => set({ pinned: !b.pinned })} title={b.pinned ? 'Lepas pin dari atas' : 'Pin ke paling atas'} aria-pressed={!!b.pinned}><Icon name="pin" />{b.pinned ? 'Dipin' : 'Pin ke atas'}</button>
@@ -602,6 +641,7 @@ function Block({ b, editable, onChange, onDelete, subs, go, mode = 'canvas', sel
       </span>}
       {(framed || editing) && !NOTITLE.has(b.type) && <div className="cardhead">
         {editing ? <input className="h" value={b.title || ''} onChange={e => set({ title: e.target.value })} aria-label="Judul blok" /> : <h3>{b.title}</h3>}
+        {dataHref && <a className="card-ext" href={dataHref} target="_blank" rel="noopener noreferrer" title={'Buka ' + dataHref} aria-label={'Buka ' + (b.title || 'data') + ' di web asli'} onClick={e => e.stopPropagation()}><Icon name="ext" /></a>}
       </div>}
       <div className="cardbody">
         {b.type === 'shape' && (editing
@@ -784,6 +824,10 @@ function MetricSelect({ b, set }) {
         <select value={b.periode || 'semua'} onChange={e => set({ periode: e.target.value })}>
           {Object.entries(PERIODS[src]).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
         </select>
+      </label>}
+      {source && <label>Link halaman data (opsional)
+        <input type="url" value={b.url || ''} onChange={e => set({ url: e.target.value })} placeholder={source.web_url || 'https://...'} />
+        <small className="muted">Dibuka saat kartu diklik.{source.web_url ? ` Kosongkan untuk memakai ${source.web_url}.` : ' Isi URL halaman data di web asli, atau atur alamat web di Sumber data.'}</small>
       </label>}
     </div>
   )

@@ -18,7 +18,7 @@ class Repo
         $out = [];
         foreach (config('portal.presets') as $id => $p) {
             $s = ($stored[$id] ?? []) + [
-                'id' => $id, 'name' => $p['name'], 'url' => '', 'token' => null, 'headers' => [],
+                'id' => $id, 'name' => $p['name'], 'url' => '', 'web_url' => '', 'token' => null, 'headers' => [],
                 'data_path' => null, 'refresh_minutes' => 5, 'enabled' => true,
             ];
             // Jenis tetap endpoint ringkasan SKMI; keterangan dan periode dari preset.
@@ -29,7 +29,15 @@ class Repo
         return array_merge($out, array_values($stored));
     }
 
-    public static function settings(): array { return Store::read('settings') + ['divisions' => [], 'access' => []]; }
+    public static function settings(): array
+    {
+        return Store::read('settings') + [
+            'divisions' => [],
+            'access' => [],
+            'user_shared_menus' => [],
+            'user_hidden_menus' => [],
+        ];
+    }
 
     public static function findSource(string $id): ?array
     {
@@ -58,6 +66,7 @@ class Repo
             'id' => $s['id'], 'name' => $s['name'], 'type' => $s['type'], 'kind' => self::kind($s),
             'enabled' => (bool) ($s['enabled'] ?? true), 'builtin' => (bool) ($s['builtin'] ?? false),
             'periods' => $s['periods'] ?? [],
+            'web_url' => ($s['web_url'] ?? '') !== '' ? $s['web_url'] : (($s['type'] ?? '') === 'google_sheet' ? ($s['url'] ?? '') : ''),
         ];
         if (! $admin) return $out;
 

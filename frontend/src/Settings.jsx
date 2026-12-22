@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Icon } from './graphics'
 import { metricsFor } from './connectors'
+import { moveNavItem } from './navOrder'
 import { api } from './api'
 
 const uid = () => Math.random().toString(36).slice(2, 9)
@@ -24,6 +25,7 @@ function Head({ title, sub, children }) {
 
 function Name({ value, onSave, label }) {
   const [v, setV] = useState(value)
+  useEffect(() => { setV(value) }, [value])
   const done = () => { const t = v.trim(); t && t !== value ? onSave(t) : setV(value) }
   return <input className="set-name" aria-label={label} value={v} onChange={e => setV(e.target.value)} onBlur={done} onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); if (e.key === 'Escape') { setV(value); e.currentTarget.blur() } }} />
 }
@@ -36,6 +38,8 @@ const UP = <span className="arw up" aria-hidden="true" />, DOWN = <span classNam
 /* ---------- Kelola menu ---------- */
 function MenuTreeCard({ title, emptyText, menus, save, ask, go, canEdit, addPlaceholder, addLabel, divisions, showDivisions }) {
   const [newMenu, setNewMenu] = useState('')
+  const [drag, setDrag] = useState(null) // { kind: 'menu'|'page', id, menuId? }
+  const [over, setOver] = useState(null) // { kind, id }
   const blocksOf = p => (p.blocks || []).filter(b => b.type !== 'empty').length
   const addMenu = e => {
     e.preventDefault()
@@ -53,9 +57,19 @@ function MenuTreeCard({ title, emptyText, menus, save, ask, go, canEdit, addPlac
       {title && <h2 className="set-sec">{title}</h2>}
       {!menus.length && <p className="muted">{emptyText}</p>}
       <ol className="mtree">
-        {menus.map((m, i) => (
+        {menus.map((m, i) => {
+          const isOver = over?.kind === 'menu' && over?.id === m.id
+          return (
           <li key={m.id}>
-            <div className="mrow is-menu">
+            <div
+              draggable={canEdit}
+              onDragStart={canEdit ? e => { if (e.target.closest('input, select, button')) { e.preventDefault(); return } setDrag({ kind: 'menu', id: m.id }); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', m.id) } : undefined}
+              onDragOver={canEdit && drag && drag.id !== m.id && !(drag.kind === 'page' && drag.menuId === m.id) ? e => { e.preventDefault(); setOver({ kind: 'menu', id: m.id }) } : undefined}
+              onDragLeave={() => { if (isOver) setOver(null) }}
+              onDrop={canEdit && drag ? e => { e.preventDefault(); save(ms => moveNavItem(ms, drag, { kind: 'menu', id: m.id })); setDrag(null); setOver(null) } : undefined}
+              onDragEnd={() => { setDrag(null); setOver(null) }}
+              className={'mrow is-menu' + (isOver ? ' drag-over' : '') + (drag?.kind === 'menu' && drag?.id === m.id ? ' dragging' : '')}>
+              {canEdit && <span className="mgrab" title="Geser untuk pindah posisi" aria-hidden="true"><Icon name="grip" /></span>}
               <Icon name={m.icon || 'folder'} className="mrow-ico" />
               {canEdit ? <Name value={m.title} label="Nama menu" onSave={t => save(ms => { ms[i].title = t })} /> : <b>{m.title}</b>}
               <small className="muted mrow-meta">{(m.pages || []).length} sub menu</small>
@@ -84,8 +98,18 @@ function MenuTreeCard({ title, emptyText, menus, save, ask, go, canEdit, addPlac
               </div>
             )}
             {(m.pages || []).length > 0 && <ol className="mtree sub">
-              {m.pages.map((p, j) => (
-                <li key={p.id}><div className="mrow">
+              {m.pages.map((p, j) => {
+                const isSubOver = over?.kind === 'page' && over?.id === p.id
+                return (
+                <li key={p.id}><div
+                  draggable={canEdit}
+                  onDragStart={canEdit ? e => { e.stopPropagation(); if (e.target.closest('input, select, button')) { e.preventDefault(); return } setDrag({ kind: 'page', menuId: m.id, id: p.id }); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', p.id) } : undefined}
+                  onDragOver={canEdit && drag?.kind === 'page' && drag.id !== p.id ? e => { e.preventDefault(); e.stopPropagation(); setOver({ kind: 'page', id: p.id }) } : undefined}
+                  onDragLeave={() => { if (isSubOver) setOver(null) }}
+                  onDrop={canEdit && drag?.kind === 'page' ? e => { e.preventDefault(); e.stopPropagation(); save(ms => moveNavItem(ms, drag, { kind: 'page', menuId: m.id, id: p.id })); setDrag(null); setOver(null) } : undefined}
+                  onDragEnd={() => { setDrag(null); setOver(null) }}
+                  className={'mrow' + (isSubOver ? ' drag-over' : '') + (drag?.kind === 'page' && drag?.id === p.id ? ' dragging' : '')}>
+                  {canEdit && <span className="mgrab" title="Geser untuk pindah posisi" aria-hidden="true"><Icon name="grip" /></span>}
                   <span className="mrow-dot" aria-hidden="true" />
                   {canEdit ? <Name value={p.title} label="Nama sub menu" onSave={t => save(ms => { ms[i].pages[j].title = t })} /> : <span>{p.title}</span>}
                   <small className="muted mrow-meta">{blocksOf(p)} blok</small>
@@ -103,10 +127,12 @@ function MenuTreeCard({ title, emptyText, menus, save, ask, go, canEdit, addPlac
                     </>}
                   </span>
                 </div></li>
-              ))}
+                )
+              })}
             </ol>}
           </li>
-        ))}
+          )
+        })}
       </ol>
       {canEdit && <form className="set-add" onSubmit={addMenu}>
         <input placeholder={addPlaceholder} value={newMenu} onChange={e => setNewMenu(e.target.value)} />
@@ -162,7 +188,7 @@ const TYPE_HINT = {
   google_sheet: 'Link Google Sheets biasa. Sheet harus dibagikan "Siapa saja yang memiliki link".',
   csv_url: 'Alamat file CSV. Baris pertama dipakai sebagai nama kolom.',
 }
-const blankSource = { name: '', type: 'google_sheet', url: '', token: '', clear_token: false, headers: [], data_path: '', refresh_minutes: 5, enabled: true }
+const blankSource = { name: '', type: 'google_sheet', url: '', web_url: '', token: '', clear_token: false, headers: [], data_path: '', refresh_minutes: 5, enabled: true }
 
 function useLoad(fn) {
   const [st, setSt] = useState({ loading: true })
@@ -211,6 +237,7 @@ export function SourcesPage({ ask, goUsers, onChanged }) {
               </div>
               <div className="field"><span>Alamat</span>
                 <small className="muted src-url">{s.url || (s.builtin ? 'Belum diisi, memakai data contoh' : '-')}</small>
+                {s.web_url && <small className="muted src-url">Web: {s.web_url}</small>}
                 {s.enabled && s.url && s.status?.ok === false && <p className="set-err small">{s.status.error}</p>}
                 {s.pack && <small className="muted">Paket endpoint: <code>{s.pack}</code></small>}
               </div>
@@ -260,6 +287,10 @@ function SourceForm({ init, types, onClose, onSaved }) {
           <input value={f.url} onChange={e => set({ url: e.target.value })} required={!f.builtin} placeholder={f.type === 'skmi' ? 'https://api-aplikasi.domain.com' : f.type === 'google_sheet' ? 'https://docs.google.com/spreadsheets/d/...' : 'https://...'} />
           {f.type === 'skmi' && <small className="muted">Cukup alamat API aplikasinya; jalur /api/portal/summary ditambahkan otomatis.{f.builtin ? ' Kosongkan untuk memakai data contoh.' : ''}</small>}
         </label>
+        <label className="field">Alamat web aplikasi (opsional)
+          <input type="url" value={f.web_url || ''} onChange={e => set({ web_url: e.target.value })} placeholder="https://aplikasi.domain.com" />
+          <small className="muted">Dibuka saat kartu Data aplikasi diklik.{f.type === 'google_sheet' ? ' Kosongkan untuk otomatis membuka link Google Sheets.' : ''}</small>
+        </label>
         {f.type === 'skmi' && <label className="field">Token portal (X-Portal-Token)
           <input type="password" autoComplete="new-password" value={f.token} onChange={e => set({ token: e.target.value, clear_token: false })} placeholder={f.has_token ? 'Tersimpan. Isi hanya untuk mengganti.' : 'Sama dengan PORTAL_TOKEN di .env aplikasi sumber'} />
           {f.has_token && <span className="check"><input type="checkbox" checked={f.clear_token} onChange={e => set({ clear_token: e.target.checked, token: '' })} />Hapus token tersimpan</span>}
@@ -296,18 +327,19 @@ export function UsersPage({ me, ask, onChanged, onDeleted }) {
   const [st, reload] = useLoad(loadUsers)
   const [srcs] = useLoad(loadSources)
   const empty = { name: '', username: '', password: '', division: '' }
-  const [f, setF] = useState(empty), [err, setErr] = useState(''), [pw, setPw] = useState(null), [newDiv, setNewDiv] = useState(''), [busy, setBusy] = useState(false)
+  const [f, setF] = useState(empty), [err, setErr] = useState(''), [pw, setPw] = useState(null), [menuUser, setMenuUser] = useState(null), [newDiv, setNewDiv] = useState(''), [busy, setBusy] = useState(false)
   const call = async (fn, self = false) => {
     setErr(''); setBusy(true)
     try { await fn(); const r = await loadUsers(); onChanged(r.users, self); await reload() } catch (e) { setErr(e.message) } finally { setBusy(false) }
   }
   if (st.loading || srcs.loading) return <><Head title="Pengguna & akses" /><div className="set-card"><div className="skeleton" /></div></>
   if (st.error) return <><Head title="Pengguna & akses" /><p className="err">{st.error}</p></>
-  const { users, divisions, access } = st.data
+  const { users, divisions, access, shared_menus: sharedMenus = [], user_menus: userMenus = {}, user_shared_menus: userSharedMenus = {}, user_hidden_menus: userHiddenMenus = {} } = st.data
   const sources = srcs.data?.sources || []
   const saveAccess = (divs, acc) => call(() => api('/access', { method: 'PUT', body: { divisions: divs, access: acc } }))
   const toggleAccess = (src, div) => { const cur = access[src] || []; saveAccess(divisions, { ...access, [src]: cur.includes(div) ? cur.filter(x => x !== div) : [...cur, div] }) }
   const setUser = (id, patch) => call(() => api(`/users/${id}`, { method: 'PUT', body: patch }), id === me.id)
+  const divisionSharedIds = div => sharedMenus.filter(m => !(m.divisions || []).length || m.divisions.includes(div)).map(m => m.id)
   const add = e => {
     e.preventDefault()
     const v = { name: f.name.trim(), username: f.username.trim().toLowerCase(), password: f.password, division: f.division }
@@ -318,7 +350,7 @@ export function UsersPage({ me, ask, onChanged, onDeleted }) {
   const used = div => users.some(u => !u.admin && u.division === div)
   return (
     <>
-      <Head title="Pengguna & akses" sub="Akun portal, divisinya, dan data aplikasi yang boleh dilihat tiap divisi. Admin selalu melihat semua. Aturan ini diterapkan oleh backend portal." />
+      <Head title="Pengguna & akses" sub="Akun portal, divisinya, menu yang boleh dilihat tiap akun, dan data aplikasi per divisi. Admin selalu melihat semua." />
       {err && <p className="err set-err" role="alert">{err}</p>}
       <section className="set-card" aria-busy={busy}>
         <h2 className="set-h">Pengguna <small className="muted">{users.length} akun</small></h2>
@@ -327,6 +359,11 @@ export function UsersPage({ me, ask, onChanged, onDeleted }) {
           <tbody>{users.map(u => {
             const self = u.id === me.id
             const sees = u.admin ? ['Semua'] : sources.filter(s => access[s.id]?.includes(u.division)).map(s => s.name)
+            const hasCustomShared = Array.isArray(userSharedMenus[u.id])
+            const visibleSharedCount = hasCustomShared
+              ? sharedMenus.filter(m => userSharedMenus[u.id].includes(m.id)).length
+              : divisionSharedIds(u.division).length
+            const hiddenPersonalCount = (userMenus[u.id] || []).filter(m => (userHiddenMenus[u.id] || []).includes(m.id)).length
             return (
               <tr key={u.id}>
                 <td><span className="uname"><span className="avatar sm" aria-hidden="true">{u.name.slice(0, 1).toUpperCase()}</span><Name value={u.name} label="Nama" onSave={t => setUser(u.id, { name: t })} /></span></td>
@@ -336,15 +373,28 @@ export function UsersPage({ me, ask, onChanged, onDeleted }) {
                   <button className={u.admin ? '' : 'on'} disabled={self || busy} onClick={() => setUser(u.id, { admin: false, division: divisions.includes(u.division) ? u.division : divisions[0] })}>Pengguna</button>
                   <button className={u.admin ? 'on' : ''} disabled={self || busy} onClick={() => setUser(u.id, { admin: true })}>Admin</button>
                 </span></td>
-                <td>{sees.length ? sees.map(s => <span key={s} className="tag">{s}</span>) : <span className="muted">Tidak ada</span>}</td>
+                <td>
+                  <div className="tags">
+                    {sees.length ? sees.map(s => <span key={s} className="tag">{s}</span>) : <span className="muted">Tidak ada data</span>}
+                    {!u.admin && (sharedMenus.length > 0 || hiddenPersonalCount > 0) && (
+                      <span className={'tag ' + (hasCustomShared || hiddenPersonalCount > 0 ? 'tag-custom' : 'tag-muted')}>
+                        {hasCustomShared ? `Menu bersama: ${visibleSharedCount}/${sharedMenus.length}` : `Menu bersama: ${visibleSharedCount} (divisi)`}
+                        {hiddenPersonalCount > 0 ? `, ${hiddenPersonalCount} pribadi disembunyikan` : ''}
+                      </span>
+                    )}
+                  </div>
+                </td>
                 <td className="acts">
                   {pw?.id === u.id
                     ? <form className="pwform" onSubmit={e => { e.preventDefault(); if (pw.v.length >= 6) { setUser(u.id, { password: pw.v }); setPw(null) } }}>
                         <input autoFocus type="password" autoComplete="new-password" placeholder="Min. 6 karakter" value={pw.v} onChange={e => setPw({ id: u.id, v: e.target.value })} onKeyDown={e => e.key === 'Escape' && setPw(null)} />
                         <button className="xs" disabled={pw.v.length < 6}>Simpan</button><button type="button" className="ghost xs" onClick={() => setPw(null)}>Batal</button>
                       </form>
-                    : <><button className="ghost xs" onClick={() => setPw({ id: u.id, v: '' })}>Ganti password</button>
-                      <button className="ghost xs danger" disabled={self} title={self ? 'Tidak bisa menghapus akun sendiri' : ''} onClick={() => ask(`Hapus akun ${u.name}?`, 'Akun dan seluruh menu portal miliknya ikut terhapus.', () => call(async () => { await api(`/users/${u.id}`, { method: 'DELETE' }); onDeleted(u.id) }))}>Hapus</button></>}
+                    : <>
+                      {!u.admin && <button className="ghost xs" onClick={() => setMenuUser(u)}>Atur menu</button>}
+                      <button className="ghost xs" onClick={() => setPw({ id: u.id, v: '' })}>Ganti password</button>
+                      <button className="ghost xs danger" disabled={self} title={self ? 'Tidak bisa menghapus akun sendiri' : ''} onClick={() => ask(`Hapus akun ${u.name}?`, 'Akun dan seluruh menu portal miliknya ikut terhapus.', () => call(async () => { await api(`/users/${u.id}`, { method: 'DELETE' }); onDeleted(u.id) }))}>Hapus</button>
+                    </>}
                 </td>
               </tr>
             )
@@ -378,6 +428,129 @@ export function UsersPage({ me, ask, onChanged, onDeleted }) {
           <button disabled={!newDiv.trim() || busy}>Tambah divisi</button>
         </form>
       </section>
+      {menuUser && (
+        <UserMenuDialog
+          user={menuUser}
+          sharedMenus={sharedMenus}
+          personalMenus={userMenus[menuUser.id] || []}
+          initialCustomShared={userSharedMenus[menuUser.id]}
+          initialHiddenPersonal={userHiddenMenus[menuUser.id] || []}
+          divisionSharedIds={divisionSharedIds(menuUser.division)}
+          onClose={() => setMenuUser(null)}
+          onSaved={() => { setMenuUser(null); reload() }}
+        />
+      )}
     </>
+  )
+}
+
+function UserMenuDialog({ user, sharedMenus, personalMenus, initialCustomShared, initialHiddenPersonal, divisionSharedIds, onClose, onSaved }) {
+  const [sharedMode, setSharedMode] = useState(Array.isArray(initialCustomShared) ? 'custom' : 'division')
+  const [sharedIds, setSharedIds] = useState(() => (Array.isArray(initialCustomShared) ? initialCustomShared : divisionSharedIds))
+  const [hiddenIds, setHiddenIds] = useState(() => initialHiddenPersonal)
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState('')
+  useEffect(() => { const k = e => e.key === 'Escape' && onClose(); addEventListener('keydown', k); return () => removeEventListener('keydown', k) }, [onClose])
+
+  const toggleShared = id => setSharedIds(cur => cur.includes(id) ? cur.filter(x => x !== id) : [...cur, id])
+  const togglePersonal = id => setHiddenIds(cur => cur.includes(id) ? cur.filter(x => x !== id) : [...cur, id])
+
+  const submit = async e => {
+    e.preventDefault()
+    setErr(''); setBusy(true)
+    try {
+      await api(`/users/${user.id}/menus`, {
+        method: 'PUT',
+        body: {
+          shared_mode: sharedMode,
+          shared_menu_ids: sharedMode === 'custom' ? sharedIds : [],
+          hidden_menu_ids: hiddenIds,
+        },
+      })
+      onSaved()
+    } catch (ex) {
+      setErr(ex.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="backdrop" onClick={onClose}>
+      <form className="picker srcform" role="dialog" aria-modal="true" aria-labelledby="um-t" onClick={e => e.stopPropagation()} onSubmit={submit}>
+        <div className="picker-head">
+          <h2 id="um-t">Atur menu untuk {user.name}</h2>
+          <button type="button" className="ghost xs" onClick={onClose}>Tutup</button>
+        </div>
+        <p className="muted set-sub">Pilih menu Ruang Bersama dan menu pribadi yang boleh dilihat akun <code>{user.username}</code> ({user.division}).</p>
+
+        <div className="menu-access-sec">
+          <div className="menu-access-head">
+            <b>Menu Ruang Bersama</b>
+            <span className="seg">
+              <button type="button" className={sharedMode === 'division' ? 'on' : ''} onClick={() => setSharedMode('division')}>Ikuti divisi</button>
+              <button type="button" className={sharedMode === 'custom' ? 'on' : ''} onClick={() => setSharedMode('custom')}>Custom akun</button>
+            </span>
+          </div>
+          {sharedMenus.length === 0 ? (
+            <p className="muted set-note">Belum ada menu Ruang Bersama. Buat di Pengaturan &gt; Kelola menu.</p>
+          ) : sharedMode === 'division' ? (
+            <div className="menu-access-list">
+              {sharedMenus.map(m => {
+                const allowed = divisionSharedIds.includes(m.id)
+                return (
+                  <div key={m.id} className={'menu-access-row' + (allowed ? '' : ' off')}>
+                    <span><b>{m.title}</b><small className="muted">{(m.divisions || []).length ? `Divisi: ${m.divisions.join(', ')}` : 'Semua divisi'} · {m.pages_count} sub menu</small></span>
+                    <span className={'chip ' + (allowed ? 'ok' : 'warn')}>{allowed ? 'Tampil' : 'Tidak tampil'}</span>
+                  </div>
+                )
+              })}
+            </div>
+          ) : (
+            <>
+              <div className="menu-access-actions">
+                <button type="button" className="link" onClick={() => setSharedIds(sharedMenus.map(m => m.id))}>Pilih semua</button>
+                <button type="button" className="link" onClick={() => setSharedIds([])}>Kosongkan</button>
+              </div>
+              <div className="menu-access-list">
+                {sharedMenus.map(m => (
+                  <label key={m.id} className="menu-access-row checkrow">
+                    <span><b>{m.title}</b><small className="muted">{(m.divisions || []).length ? `Default divisi: ${m.divisions.join(', ')}` : 'Default semua divisi'} · {m.pages_count} sub menu</small></span>
+                    <span className="switch"><input type="checkbox" checked={sharedIds.includes(m.id)} onChange={() => toggleShared(m.id)} /><i aria-hidden="true" /></span>
+                  </label>
+                ))}
+              </div>
+            </>
+          )}
+        </div>
+
+        <div className="menu-access-sec">
+          <div className="menu-access-head">
+            <b>Menu Pribadi akun ini</b>
+          </div>
+          {personalMenus.length === 0 ? (
+            <p className="muted set-note">Akun ini belum memiliki menu pribadi.</p>
+          ) : (
+            <div className="menu-access-list">
+              {personalMenus.map(m => {
+                const visible = !hiddenIds.includes(m.id)
+                return (
+                  <label key={m.id} className="menu-access-row checkrow">
+                    <span><b>{m.title}</b><small className="muted">{m.pages_count} sub menu</small></span>
+                    <span className="switch"><input type="checkbox" checked={visible} onChange={() => togglePersonal(m.id)} /><i aria-hidden="true" /></span>
+                  </label>
+                )
+              })}
+            </div>
+          )}
+        </div>
+
+        {err && <p className="err">{err}</p>}
+        <div className="dialog-acts">
+          <button type="button" className="ghost" onClick={onClose}>Batal</button>
+          <button disabled={busy}>{busy ? 'Menyimpan...' : 'Simpan akses menu'}</button>
+        </div>
+      </form>
+    </div>
   )
 }

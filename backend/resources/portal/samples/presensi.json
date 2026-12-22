@@ -6,6 +6,26 @@
   "izin_sakit": 5,
   "belum_absen": 10,
   "menunggu_persetujuan": 3,
+  "daftar_izin": [
+    {
+      "nama": "Ahmad Fauzi",
+      "departemen": "Operasional",
+      "alasan": "Sakit demam",
+      "status": "Disetujui"
+    },
+    {
+      "nama": "Siti Rahma",
+      "departemen": "Marketing",
+      "alasan": "Izin urusan keluarga",
+      "status": "Menunggu"
+    },
+    {
+      "nama": "Rizky Pratama",
+      "departemen": "HRD GA",
+      "alasan": "Cuti tahunan",
+      "status": "Disetujui"
+    }
+  ],
   "per_departemen": [
     {
       "nama": "Operasional",
