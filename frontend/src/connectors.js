@@ -12,6 +12,8 @@ export const PERIODS = { marketing: { semua: 'Semua periode', tahun: 'Tahun ini'
 // marketing: DashboardController@admin (omset, realisasi, target & capaian, status transaksi, fee, biaya, laba bersih, performa per marketing).
 const BUILTIN = {
   'presensi.hadir': { source: 'presensi', label: 'Hadir hari ini', kind: 'ratio', get: d => [d.hadir, d.total_karyawan] },
+  'presensi.hadir_pct': { source: 'presensi', label: 'Persentase hadir hari ini', kind: 'percent', get: d => d.total_karyawan ? Math.round(d.hadir / d.total_karyawan * 1000) / 10 : 0, sub: d => `${d.hadir} dari ${d.total_karyawan} karyawan` },
+  'presensi.total_karyawan': { source: 'presensi', label: 'Total karyawan', kind: 'number', get: d => d.total_karyawan },
   'presensi.terlambat': { source: 'presensi', label: 'Terlambat hari ini', kind: 'number', get: d => d.terlambat },
   'presensi.izin_sakit': { source: 'presensi', label: 'Izin / sakit hari ini', kind: 'number', get: d => d.izin_sakit },
   'presensi.belum_absen': { source: 'presensi', label: 'Belum absen', kind: 'number', get: d => d.belum_absen },
@@ -43,17 +45,30 @@ const BUILTIN = {
   'marketing.aktivitas': { source: 'marketing', label: 'Aktivitas sales', kind: 'number', get: d => d.aktivitas },
   'marketing.fee_dibayar': { source: 'marketing', label: 'Fee sudah dibayar', kind: 'percent', get: d => d.fee_dibayar_pct, sub: d => `${rupiah(d.fee_dibayar)} dari ${rupiah(d.fee_total)}` },
   'marketing.biaya_disetujui': { source: 'marketing', label: 'Biaya operasional disetujui', kind: 'currency', get: d => d.biaya_disetujui },
+  'marketing.belum_lunas': { source: 'marketing', label: 'Belum lunas (piutang)', kind: 'currency', get: d => d.belum_lunas },
+  'marketing.target': { source: 'marketing', label: 'Target omset', kind: 'currency', get: d => d.target_omset },
+  'marketing.fee_total': { source: 'marketing', label: 'Total fee', kind: 'currency', get: d => d.fee_total },
+  'marketing.fee_dibayar_rp': { source: 'marketing', label: 'Fee sudah dibayar (Rp)', kind: 'currency', get: d => d.fee_dibayar },
+  'marketing.biaya_pengajuan': { source: 'marketing', label: 'Jumlah pengajuan biaya', kind: 'number', get: d => d.biaya_pengajuan },
 
   // quotation: Api\DashboardController@index (admin). Money is rupiah only.
   'quotation.bulan_ini': { source: 'quotation', label: 'Quotation bulan ini', kind: 'number', get: d => d.quotation_bulan_ini, sub: d => 'Nilai ' + rupiah(d.nilai_quotation_bulan_ini) },
+  'quotation.nilai_bulan_ini': { source: 'quotation', label: 'Nilai quotation bulan ini', kind: 'currency', get: d => d.nilai_quotation_bulan_ini, sub: d => d.quotation_bulan_ini + ' quotation' },
   'quotation.sukses': { source: 'quotation', label: 'Quotation sukses', kind: 'percent', get: d => d.quotation_sukses_pct, sub: d => d.quotation_sukses + ' sudah jadi invoice' },
+  'quotation.sukses_count': { source: 'quotation', label: 'Quotation sukses (jumlah)', kind: 'number', get: d => d.quotation_sukses },
   'quotation.piutang': { source: 'quotation', label: 'Piutang belum lunas', kind: 'currency', get: d => d.piutang, sub: d => d.piutang_count + ' invoice' },
+  'quotation.piutang_count': { source: 'quotation', label: 'Jumlah invoice piutang', kind: 'number', get: d => d.piutang_count },
   'quotation.lewat_tempo': { source: 'quotation', label: 'Lewat jatuh tempo', kind: 'currency', get: d => d.lewat_tempo, sub: d => d.lewat_tempo_count + ' invoice' },
+  'quotation.lewat_tempo_count': { source: 'quotation', label: 'Jumlah invoice lewat tempo', kind: 'number', get: d => d.lewat_tempo_count },
   'quotation.lunas': { source: 'quotation', label: 'Lunas bulan ini', kind: 'currency', get: d => d.lunas_bulan_ini },
   'quotation.draft': { source: 'quotation', label: 'Draft belum dicetak', kind: 'number', get: d => d.draft_quotation + d.draft_invoice, sub: d => `${d.draft_quotation} quotation, ${d.draft_invoice} invoice` },
+  'quotation.draft_quotation': { source: 'quotation', label: 'Draft quotation', kind: 'number', get: d => d.draft_quotation },
+  'quotation.draft_invoice': { source: 'quotation', label: 'Draft invoice', kind: 'number', get: d => d.draft_invoice },
   'quotation.pengajuan': { source: 'quotation', label: 'Pengajuan invoice menunggu', kind: 'number', get: d => d.pengajuan_invoice },
   'quotation.umur': { source: 'quotation', label: 'Umur piutang', kind: 'list', cols: ['Jatuh tempo', 'Nilai'], get: d => [['Belum jatuh tempo', d.umur_piutang.belum_jatuh_tempo], ['Lewat 1-30 hari', d.umur_piutang.lewat_1_30], ['Lewat 31-60 hari', d.umur_piutang.lewat_31_60], ['Lewat 60 hari', d.umur_piutang.lewat_60]].map(([l, n]) => [l, rupiah(n)]) },
   'quotation.tren': { source: 'quotation', label: 'Tagihan terbit per bulan', kind: 'bars', get: d => d.tren_bulanan.map(r => [r.bulan, r.tagihan]) },
+  'quotation.tren_quotation': { source: 'quotation', label: 'Nilai quotation per bulan', kind: 'bars', get: d => d.tren_bulanan.map(r => [r.bulan, r.quotation]) },
+  'quotation.tren_lunas': { source: 'quotation', label: 'Pelunasan per bulan', kind: 'bars', get: d => d.tren_bulanan.map(r => [r.bulan, r.lunas]) },
 }
 
 // Exact rupiah (matches the source dashboards); only billions are shortened so cards stay readable.

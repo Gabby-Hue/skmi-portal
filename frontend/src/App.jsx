@@ -60,7 +60,7 @@ const TYPES = {
   // Graphic elements (Canva "Elements"): no title bar, colour via the accent swatch.
   shape: { group: 'grafis', label: 'Bentuk', ico: 't_shape', w: 6, h: 6, make: () => ({ shape: 'rect', text: '', bg: '#30419b', fg: '#ffffff', frameless: true }) },
   divider: { group: 'grafis', label: 'Garis', ico: 't_line', w: 24, h: 1, minH: 1, make: () => ({ thick: 2, dashed: false, accent: '#cbd5e1', frameless: true }) },
-  sticker: { group: 'grafis', label: 'Stiker ikon', ico: 'star', w: 3, h: 4, make: () => ({ icon: 'check', accent: '#30419b', frameless: true }) },
+  sticker: { group: 'grafis', label: 'Stiker ikon', ico: 'ico_pick', w: 3, h: 4, make: () => ({ icon: 'check', accent: '#30419b', frameless: true }) },
   badge: { group: 'grafis', label: 'Label', ico: 't_tag', w: 4, h: 2, minH: 1, make: () => ({ text: 'Label', bg: '#fef3c7', fg: '#78350f', frameless: true }) },
   progress: { group: 'grafis', label: 'Progress', ico: 't_bar', w: 8, h: 3, make: () => ({ label: 'Progres', value: 60, accent: '#30419b', frameless: true }) },
   quote: { group: 'grafis', label: 'Kutipan', ico: 't_quote', w: 10, h: 5, make: () => ({ text: 'Tulis kutipan atau info penting di sini.', author: '', accent: '#f26b3a', frameless: true }) },
@@ -328,14 +328,14 @@ export default function App() {
         {m.icon && <NavIcon item={m} own={editableScope} label="menu" onPick={() => setIconTarget({ scope, kind: 'menu', id: m.id })} />}
         {editableScope ? <Editable value={m.title} onSave={t => saveFor(scope)(ms => { ms.find(x => x.id === m.id).title = t })} /> : <span>{m.title}</span>}
         {editableScope && !m.icon && <NavIcon item={m} own label="menu" onPick={() => setIconTarget({ scope, kind: 'menu', id: m.id })} />}
-        {editableScope && <button className="x" title="Hapus menu" onClick={e => { e.stopPropagation(); ask(`Hapus menu ${m.title}?`, 'Semua sub menu dan isinya ikut terhapus.', () => saveFor(scope)(ms => ms.splice(ms.findIndex(x => x.id === m.id), 1))) }}>&times;</button>}
+        {editableScope && <button className="x" title="Hapus menu" onClick={e => { e.stopPropagation(); ask(`Hapus menu ${m.title}?`, 'Semua sub menu dan isinya ikut terhapus.', () => saveFor(scope)(ms => ms.splice(ms.findIndex(x => x.id === m.id), 1))) }}><Icon name="close" /></button>}
       </div>
       {!closed.has(m.id) && <div className="subs">{(m.pages || []).map(p => (
         <div key={p.id} className={'item' + (p.id === page?.id ? ' active' : '')} onClick={() => setPageId(p.id)}>
           {p.icon && <NavIcon item={p} own={editableScope} label="sub menu" onPick={() => setIconTarget({ scope, kind: 'page', menuId: m.id, id: p.id })} />}
           {editableScope ? <Editable value={p.title} onSave={t => saveFor(scope)(ms => { ms.find(x => x.id === m.id).pages.find(q => q.id === p.id).title = t })} /> : <span>{p.title}</span>}
           {editableScope && !p.icon && <NavIcon item={p} own label="sub menu" onPick={() => setIconTarget({ scope, kind: 'page', menuId: m.id, id: p.id })} />}
-          {editableScope && <button className="x" title="Hapus sub menu" onClick={e => { e.stopPropagation(); ask(`Hapus ${p.title}?`, 'Semua blok di halaman ini ikut terhapus.', () => saveFor(scope)(ms => { const x = ms.find(x => x.id === m.id); x.pages = x.pages.filter(q => q.id !== p.id) })) }}>&times;</button>}
+          {editableScope && <button className="x" title="Hapus sub menu" onClick={e => { e.stopPropagation(); ask(`Hapus ${p.title}?`, 'Semua blok di halaman ini ikut terhapus.', () => saveFor(scope)(ms => { const x = ms.find(x => x.id === m.id); x.pages = x.pages.filter(q => q.id !== p.id) })) }}><Icon name="close" /></button>}
         </div>
       ))}
       {editableScope && <AddInline label="+ Sub menu" placeholder="Nama sub menu" onAdd={t => addPage(m.id, t, scope)} />}</div>}
@@ -355,7 +355,8 @@ export default function App() {
         <div className="brand"><span className="brand-mark" aria-hidden="true">S</span><span className="brand-text">SKMI Group<small>{own ? 'Portal internal' : `Portal ${owner.name}`}</small></span></div>
         <div className="navsearch">
           <Icon name="search" className="navsearch-ico" />
-          <input ref={searchRef} type="search" value={query} onChange={e => setQuery(e.target.value)} placeholder="Cari Drive, menu... (Ctrl+K)" aria-label="Cari link Drive, menu, atau halaman" onKeyDown={e => e.key === 'Escape' && setQuery('')} />
+          <input ref={searchRef} type="search" value={query} onChange={e => setQuery(e.target.value)} placeholder="Cari Drive, menu..." aria-label="Cari link Drive, menu, atau halaman (Ctrl+K)" onKeyDown={e => e.key === 'Escape' && setQuery('')} />
+          {!query && <kbd className="navsearch-kbd" aria-hidden="true">Ctrl K</kbd>}
         </div>
         {user.admin && !query.trim() && <label className="viewas">Lihat portal akun
           <select value={ownerId} onChange={e => { setViewId(e.target.value); setPageId(null) }}>
@@ -404,7 +405,7 @@ export default function App() {
         <div className="me">
           <span className="avatar" aria-hidden="true">{initials(user.name)}</span>
           <div className="me-text"><b>{user.name}</b><small>{user.admin ? 'Administrator' : user.division}</small></div>
-          <button className="ghost xs" onClick={() => { flush(); flushShared(); api('/logout', { method: 'POST' }).catch(() => {}); setToken(null); setUser(null); setViewId(null); setSys(null); setSpaces({}); setSharedMenus([]); setPageIdRaw(null) }}>Keluar</button>
+          <button className="ghost xs" onClick={() => { flush(); flushShared(); api('/logout', { method: 'POST' }).catch(() => {}); setToken(null); setUser(null); setViewId(null); setSys(null); setSpaces({}); setSharedMenus([]); setPageIdRaw(null) }}><Icon name="logout" className="btnico" />Keluar</button>
         </div>
       </aside>
 
@@ -431,16 +432,17 @@ export default function App() {
               </nav>}
               {isMenuView && isSharedView && <nav className="crumb" aria-label="Lokasi"><span className="crumb-tag">Ruang Bersama</span></nav>}
               <h1 className="pagetitle">{page.icon && <Icon name={page.icon} className="pageico" />}{page.title}</h1>
+              {isMenuView && !isEditing && <p className="pagemeta">{greet()}, {(user.name || '').split(' ')[0]}. {todayLong()}.</p>}
               {saveState && <small className={'savestate ' + saveState}>{saveState === 'saving' ? 'Menyimpan...' : 'Gagal menyimpan. Perubahan dicoba lagi saat Anda mengubah sesuatu.'}</small>}
             </div>
             <div className="pagehead-acts">
               <button type="button" className="ghost" onClick={printPage} title="Cetak halaman ini sebagai laporan PDF"><Icon name="print" className="btnico" />Cetak PDF</button>
-              {canEditCurrent ? <button className={editing ? 'done' : ''} onClick={() => { setEditing(!editing); setSel(null) }}><Icon name={editing ? 'check' : 'gear'} className="btnico" />{editing ? 'Selesai' : 'Edit layout'}</button> : <span className="badge">{isSharedView ? 'Dikelola Admin' : 'Hanya lihat'}</span>}
+              {canEditCurrent ? <button className={editing ? 'done' : ''} onClick={() => { setEditing(!editing); setSel(null) }}><Icon name={editing ? 'check' : 'edit'} className="btnico" />{editing ? 'Selesai' : 'Edit layout'}</button> : <span className="badge">{isSharedView ? 'Dikelola Admin' : 'Hanya lihat'}</span>}
             </div>
           </div>
           {isEditing && <div className="palette" role="toolbar" aria-label="Tambah ke kanvas">
-            <button className="ghost" onClick={() => setPicker('row')}><Icon name="t_grid" className="btnico" />Tambah baris</button>
-            <button className="ghost" onClick={() => setPicker('block')}><Icon name="t_shape" className="btnico" />Tambah elemen</button>
+            <button className="ghost" onClick={() => setPicker('row')}><Icon name="rows" className="btnico" />Tambah baris</button>
+            <button className="ghost" onClick={() => setPicker('block')}><Icon name="plus" className="btnico" />Tambah elemen</button>
             <select value="" aria-label="Pakai template" onChange={e => e.target.value && addTemplate(e.target.value)}>
               <option value="">Template</option>
               {Object.entries(TEMPLATES).map(([k, t]) => <option key={k} value={k}>{t.label}</option>)}
@@ -520,7 +522,7 @@ function Editable({ value, onSave }) {
 
 function AddInline({ label, placeholder, onAdd, open, strong }) {
   const [on, setOn] = useState(!!open), [v, setV] = useState('')
-  if (!on) return <button className={strong ? 'addbtn strong' : 'addbtn'} onClick={() => setOn(true)}>{label}</button>
+  if (!on) return <button className={strong ? 'addbtn strong' : 'addbtn'} onClick={() => setOn(true)}><Icon name="plus" className="addico" />{label.replace(/^\+\s*/, '')}</button>
   const submit = e => { e.preventDefault(); if (v.trim()) { onAdd(v.trim()); setV('') } if (!open) setOn(false) }
   return (
     <form className="addform" onSubmit={submit}>
@@ -531,6 +533,13 @@ function AddInline({ label, placeholder, onAdd, open, strong }) {
 }
 
 const DEMO = ['admin', 'hrd', 'finance', 'finance2', 'finance3', 'ops']
+const LOGIN_APPS = [
+  { name: 'E-Presensi', desc: 'Kehadiran, izin, dan keterlambatan', icon: 'calendar' },
+  { name: 'Sistem Marketing', desc: 'Omset, deal, dan capaian target', icon: 'chart' },
+  { name: 'Quotation', desc: 'Surat penawaran harga', icon: 'doc' },
+]
+const greet = () => { const h = new Date().getHours(); return h < 11 ? 'Selamat pagi' : h < 15 ? 'Selamat siang' : h < 18 ? 'Selamat sore' : 'Selamat malam' }
+const todayLong = () => new Date().toLocaleDateString('id-ID', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })
 
 function Login({ onLogin }) {
   const [f, setF] = useState({ username: '', password: '' }), [err, setErr] = useState(''), [busy, setBusy] = useState(false)
@@ -541,11 +550,18 @@ function Login({ onLogin }) {
   return (
     <div className="login-wrap">
     <section className="login-side" aria-hidden="true">
-      <span className="brand-mark lg">S</span>
-      <h2>SKMI Group</h2>
-      <p>Dokumen, jadwal, dan angka dari aplikasi perusahaan dalam satu portal.</p>
+      <div className="login-brand"><span className="brand-mark lg">S</span><b>SKMI Group</b></div>
+      <div className="login-copy">
+        <h2>Portal internal</h2>
+        <p>Dokumen, jadwal, dan angka dari aplikasi perusahaan dalam satu portal.</p>
+        <ul className="login-apps">
+          {LOGIN_APPS.map(a => <li key={a.name}><span className="login-app-ico"><Icon name={a.icon} /></span><span><b>{a.name}</b><small>{a.desc}</small></span></li>)}
+        </ul>
+      </div>
+      <small className="login-foot">&copy; {new Date().getFullYear()} SKMI Group. Khusus karyawan.</small>
     </section>
     <form className="login" onSubmit={submit}>
+      <span className="brand-mark login-mark" aria-hidden="true">S</span>
       <h1>Masuk</h1>
       <p className="muted login-sub">Gunakan akun portal Anda.</p>
       <label>Username<input value={f.username} onChange={e => setF({ ...f, username: e.target.value })} autoFocus autoComplete="username" /></label>
@@ -570,8 +586,8 @@ function Block({ b, editable, onChange, onDelete, subs, go, mode = 'canvas', sel
   const parse = (s, sep) => s.split('\n').map(l => l.split(sep).map(x => x.trim()))
   if (b.type === 'empty') return !editable ? null : (
     <div className="slot drag">
-      <button className="fillbtn" onClick={onFill}><span aria-hidden="true">+</span>Isi kotak</button>
-      <button className="x dark" title="Hapus kotak" onClick={onDelete}>&times;</button>
+      <button className="fillbtn" onClick={onFill}><Icon name="plus" className="btnico" />Isi kotak</button>
+      <button className="x dark" title="Hapus kotak" aria-label="Hapus kotak" onClick={onDelete}><Icon name="close" /></button>
     </div>
   )
   const framed = !b.frameless
@@ -911,12 +927,12 @@ function LinksEditor({ links, onChange }) {
           </div>
           <div className="link-row-bot">
             <input placeholder="Keterangan singkat (opsional)" value={note} onChange={e => { const v = e.target.value; updateAt(i, r => [r[0], r[1], r[2], v]) }} />
-            <button type="button" className="ghost xs danger" onClick={() => onChange(rowsRef.current.filter((_, k) => k !== i))} title="Hapus tautan">&times;</button>
+            <button type="button" className="ghost xs danger" onClick={() => onChange(rowsRef.current.filter((_, k) => k !== i))} title="Hapus tautan" aria-label="Hapus tautan"><Icon name="close" /></button>
           </div>
           {hints[i] && <small className="muted link-hint">{hints[i]}</small>}
         </div>
       ))}
-      <button type="button" className="ghost xs" onClick={() => onChange([...rows, ['', '', 'folder', '']])}>+ Tambah tautan</button>
+      <button type="button" className="ghost xs" onClick={() => onChange([...rows, ['', '', 'folder', '']])}><Icon name="plus" className="btnico" />Tambah tautan</button>
     </div>
   )
 }

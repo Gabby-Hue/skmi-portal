@@ -8,8 +8,8 @@ const uid = () => Math.random().toString(36).slice(2, 9)
 const swap = (arr, i, j) => { if (j < 0 || j >= arr.length) return; [arr[i], arr[j]] = [arr[j], arr[i]] }
 
 export const SYS_PAGES = {
-  menu: { title: 'Kelola menu', icon: 't_grid', admin: false },
-  sources: { title: 'Sumber data', icon: 'chart', admin: true },
+  menu: { title: 'Kelola menu', icon: 'menu', admin: false },
+  sources: { title: 'Sumber data', icon: 'database', admin: true },
   users: { title: 'Pengguna & akses', icon: 'users', admin: true },
 }
 
@@ -56,7 +56,7 @@ function MenuTreeCard({ title, emptyText, menus, save, ask, go, canEdit, addPlac
         {menus.map((m, i) => (
           <li key={m.id}>
             <div className="mrow is-menu">
-              <Icon name="t_grid" className="mrow-ico" />
+              <Icon name={m.icon || 'folder'} className="mrow-ico" />
               {canEdit ? <Name value={m.title} label="Nama menu" onSave={t => save(ms => { ms[i].title = t })} /> : <b>{m.title}</b>}
               <small className="muted mrow-meta">{(m.pages || []).length} sub menu</small>
               <span className="mrow-acts">
@@ -68,7 +68,7 @@ function MenuTreeCard({ title, emptyText, menus, save, ask, go, canEdit, addPlac
                     <option value="">Jadikan sub menu dari</option>
                     {menus.filter(q => q.id !== m.id).map(q => <option key={q.id} value={q.id}>{q.title}</option>)}
                   </select>}
-                  <IconBtn icon="×" danger label={'Hapus ' + m.title} onClick={() => ask(`Hapus menu ${m.title}?`, 'Semua sub menu dan isinya ikut terhapus.', () => save(ms => ms.splice(ms.findIndex(q => q.id === m.id), 1)))} />
+                  <IconBtn icon={<Icon name="close" />} danger label={'Hapus ' + m.title} onClick={() => ask(`Hapus menu ${m.title}?`, 'Semua sub menu dan isinya ikut terhapus.', () => save(ms => ms.splice(ms.findIndex(q => q.id === m.id), 1)))} />
                 </>}
               </span>
             </div>
@@ -99,7 +99,7 @@ function MenuTreeCard({ title, emptyText, menus, save, ask, go, canEdit, addPlac
                         <option value="__menu">Jadikan menu sendiri</option>
                         {menus.filter(q => q.id !== m.id).map(q => <option key={q.id} value={q.id}>Ke {q.title}</option>)}
                       </select>
-                      <IconBtn icon="×" danger label={'Hapus ' + p.title} onClick={() => ask(`Hapus ${p.title}?`, 'Semua blok di halaman ini ikut terhapus.', () => save(ms => { ms[i].pages = ms[i].pages.filter(q => q.id !== p.id) }))} />
+                      <IconBtn icon={<Icon name="close" />} danger label={'Hapus ' + p.title} onClick={() => ask(`Hapus ${p.title}?`, 'Semua blok di halaman ini ikut terhapus.', () => save(ms => { ms[i].pages = ms[i].pages.filter(q => q.id !== p.id) }))} />
                     </>}
                   </span>
                 </div></li>
@@ -153,7 +153,9 @@ export function MenuManager({ menus, save, sharedMenus = [], saveShared, canEdit
 }
 
 /* ---------- Sumber data ---------- */
-const TYPE_ICON = { skmi: 'building', json_api: 't_embed', google_sheet: 't_table', csv_url: 'doc' }
+const TYPE_ICON = { skmi: 'building', json_api: 't_embed', google_sheet: 'sheet', csv_url: 'doc' }
+// Aplikasi bawaan memakai ikon yang sama dengan halaman login, supaya tiap aplikasi mudah dikenali.
+const PRESET_ICON = { presensi: 'calendar', marketing: 'chart', quotation: 'doc' }
 const TYPE_HINT = {
   skmi: 'Endpoint ringkasan aplikasi SKMI (GET, header X-Portal-Token). Lihat docs/kontrak-endpoint.md.',
   json_api: 'Alamat API yang membalas daftar data JSON. Header seperti Authorization disimpan terenkripsi di server.',
@@ -187,7 +189,7 @@ export function SourcesPage({ ask, goUsers, onChanged }) {
   return (
     <>
       <Head title="Sumber data" sub="Aplikasi perusahaan, Google Sheets, CSV, atau API yang angkanya tampil di blok Data aplikasi. Isi alamat dan token di sini; rahasia disimpan terenkripsi di server dan tidak pernah dikirim ke browser.">
-        <button onClick={() => setForm({ ...blankSource })}><Icon name="t_grid" className="btnico" />Tambah sumber</button>
+        <button onClick={() => setForm({ ...blankSource })}><Icon name="plus" className="btnico" />Tambah sumber</button>
       </Head>
       <div className="set-grid">
         {sources.map(s => {
@@ -195,7 +197,7 @@ export function SourcesPage({ ask, goUsers, onChanged }) {
           return (
             <section key={s.id} className={'set-card src' + (s.enabled ? '' : ' off')}>
               <div className="src-head">
-                <span className="src-ico"><Icon name={TYPE_ICON[s.type] || 'chart'} /></span>
+                <span className="src-ico"><Icon name={PRESET_ICON[s.id] || TYPE_ICON[s.type] || 'chart'} /></span>
                 <div><h2>{s.name}</h2><small className="muted">{types[s.type]}{s.note ? ' · ' + s.note : ''}</small></div>
                 <label className="switch" title={s.enabled ? 'Aktif' : 'Nonaktif'}>
                   <input type="checkbox" checked={s.enabled} onChange={async e => { await api(`/sources/${s.id}`, { method: 'PUT', body: { ...s, token: '', headers: s.headers.map(h => ({ name: h.name })), enabled: e.target.checked } }); done() }} /><i aria-hidden="true" />
@@ -267,9 +269,9 @@ function SourceForm({ init, types, onClose, onSaved }) {
             {f.headers.map((h, i) => <div key={i} className="hdrrow">
               <input placeholder="Nama, misal Authorization" value={h.name} onChange={e => set({ headers: f.headers.map((x, j) => j === i ? { ...x, name: e.target.value } : x) })} />
               <input type="password" autoComplete="new-password" placeholder={h.has_value ? 'Tersimpan' : 'Nilai'} value={h.value} onChange={e => set({ headers: f.headers.map((x, j) => j === i ? { ...x, value: e.target.value } : x) })} />
-              <button type="button" className="ghost xs iconbtn danger" aria-label="Hapus header" onClick={() => set({ headers: f.headers.filter((_, j) => j !== i) })}>×</button>
+              <button type="button" className="ghost xs iconbtn danger" aria-label="Hapus header" onClick={() => set({ headers: f.headers.filter((_, j) => j !== i) })}><Icon name="close" /></button>
             </div>)}
-            <button type="button" className="link" onClick={() => set({ headers: [...f.headers, { name: '', value: '' }] })}>+ Tambah header</button>
+            <button type="button" className="link" onClick={() => set({ headers: [...f.headers, { name: '', value: '' }] })}><Icon name="plus" className="btnico" />Tambah header</button>
           </div>
           <label className="field">Lokasi data (opsional)<input value={f.data_path} onChange={e => set({ data_path: e.target.value })} placeholder="Misal data.items" /></label>
         </>}
