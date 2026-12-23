@@ -35,6 +35,9 @@ class Repo
             'divisions' => [],
             'access' => [],
             'user_shared_menus' => [],
+            'user_shared_submenus' => [],
+            'user_admin_menus' => [],
+            'user_admin_submenus' => [],
             'user_hidden_menus' => [],
         ];
     }

@@ -41,6 +41,7 @@ Route::middleware('portal.auth')->group(function () {
 
     Route::middleware(AdminOnly::class)->group(function () {
         Route::put('/shared-spaces', [SpaceController::class, 'sharedUpdate']);
+        Route::put('/shared-spaces/{id}/access', [UserController::class, 'sharedMenuAccess']);
         Route::get('/sources', [SourceController::class, 'index']);
         Route::post('/sources', [SourceController::class, 'store']);
         Route::post('/sources/test', [SourceController::class, 'test'])->middleware('throttle:20,1');

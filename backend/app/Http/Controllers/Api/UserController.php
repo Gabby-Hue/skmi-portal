@@ -16,29 +16,55 @@ class UserController extends Controller
     public function index()
     {
         $st = Repo::settings();
+        $users = User::orderBy('id')->get();
+        $usersById = $users->keyBy('id');
         $spaces = PortalSpace::all()->keyBy('user_id');
         $userMenus = [];
+        $adminMenus = [];
         foreach ($spaces as $uid => $sp) {
             $userMenus[(string) $uid] = array_map(fn ($m) => [
                 'id' => (string) ($m['id'] ?? ''),
                 'title' => (string) ($m['title'] ?? ''),
                 'pages_count' => count($m['pages'] ?? []),
             ], $sp->menus ?? []);
+            if ($usersById[$uid]?->is_admin) {
+                foreach ($sp->menus ?? [] as $m) {
+                    $adminMenus[] = [
+                        'id' => (string) ($m['id'] ?? ''),
+                        'title' => (string) ($m['title'] ?? ''),
+                        'owner_name' => (string) $usersById[$uid]->name,
+                        'pages_count' => count($m['pages'] ?? []),
+                        'pages' => array_map(fn ($p) => [
+                            'id' => (string) ($p['id'] ?? ''),
+                            'title' => (string) ($p['title'] ?? ''),
+                        ], $m['pages'] ?? []),
+                    ];
+                }
+            }
         }
         $sharedMenus = array_map(fn ($m) => [
             'id' => (string) ($m['id'] ?? ''),
             'title' => (string) ($m['title'] ?? ''),
             'divisions' => array_values((array) ($m['divisions'] ?? [])),
+            'users' => array_values(array_map('strval', (array) ($m['users'] ?? []))),
             'pages_count' => count($m['pages'] ?? []),
+            'pages' => array_map(fn ($p) => [
+                'id' => (string) ($p['id'] ?? ''),
+                'title' => (string) ($p['title'] ?? ''),
+            ], $m['pages'] ?? []),
         ], Store::read('shared_spaces'));
 
         return [
-            'users' => User::orderBy('id')->get()->map(fn (User $u) => $u->toPortalArray())->values(),
+            'users' => $users->map(fn (User $u) => $u->toPortalArray())->values(),
             'divisions' => $st['divisions'],
             'access' => (object) $st['access'],
             'shared_menus' => $sharedMenus,
+            'admin_menus' => $adminMenus,
             'user_menus' => (object) $userMenus,
             'user_shared_menus' => (object) $st['user_shared_menus'],
+            'user_shared_submenus' => (object) $st['user_shared_submenus'],
+            'user_admin_menus' => (object) $st['user_admin_menus'],
+            'user_admin_submenus' => (object) $st['user_admin_submenus'],
             'user_hidden_menus' => (object) $st['user_hidden_menus'],
         ];
     }
@@ -97,12 +123,82 @@ class UserController extends Controller
         $uid = (string) $user->id;
         $user->delete(); // token dan susunan menu ikut terhapus (cascade)
         Store::update('settings', function ($old) use ($uid) {
-            unset($old['user_shared_menus'][$uid], $old['user_hidden_menus'][$uid]);
+            unset(
+                $old['user_shared_menus'][$uid],
+                $old['user_shared_submenus'][$uid],
+                $old['user_admin_menus'][$uid],
+                $old['user_admin_submenus'][$uid],
+                $old['user_hidden_menus'][$uid]
+            );
+
+            return [$old, true];
+        });
+        Store::update('shared_spaces', function (array $menus) use ($uid) {
+            foreach ($menus as &$m) {
+                if (! empty($m['users'])) {
+                    $m['users'] = array_values(array_filter(array_map('strval', (array) $m['users']), fn ($id) => $id !== $uid));
+                }
+            }
+
+            return [$menus, true];
+        });
+
+        return ['ok' => true];
+    }
+
+    /** Atur divisi dan pengguna yang boleh melihat satu menu Ruang Bersama. */
+    public function sharedMenuAccess(Request $request, string $id)
+    {
+        $d = $request->validate([
+            'divisions' => ['nullable', 'array', 'max:50'],
+            'divisions.*' => ['required', 'string', 'max:60'],
+            'users' => ['nullable', 'array', 'max:200'],
+            'users.*' => ['required', 'string', 'max:40'],
+        ]);
+
+        $validDivs = Repo::settings()['divisions'];
+        $divs = array_values(array_intersect($validDivs, array_map('trim', $d['divisions'] ?? [])));
+        $validUsers = User::where('is_admin', false)->pluck('id')->map(fn ($x) => (string) $x)->all();
+        $users = array_values(array_intersect($validUsers, array_map('strval', $d['users'] ?? [])));
+
+        $found = Store::update('shared_spaces', function (array $menus) use ($id, $divs, $users) {
+            foreach ($menus as &$m) {
+                if (($m['id'] ?? '') === $id) {
+                    $m['divisions'] = $divs;
+                    $m['users'] = $users;
+
+                    return [$menus, $m];
+                }
+            }
+
+            return [$menus, null];
+        });
+        abort_if(! $found, 404, 'Menu bersama tidak ditemukan.');
+
+        // Jika ada user yang sebelumnya memakai daftar custom, selaraskan menu ini agar pilihan admin langsung berlaku.
+        Store::update('settings', function (array $old) use ($id, $users) {
+            foreach ($old['user_shared_menus'] ?? [] as $uid => $list) {
+                if (! is_array($list)) continue;
+                $has = in_array($id, $list, true);
+                $want = in_array((string) $uid, $users, true);
+                if ($want && ! $has) {
+                    $old['user_shared_menus'][$uid][] = $id;
+                } elseif (! $want && $has) {
+                    $old['user_shared_menus'][$uid] = array_values(array_filter($list, fn ($x) => $x !== $id));
+                }
+            }
 
             return [$old, true];
         });
 
-        return ['ok' => true];
+        return [
+            'menu' => [
+                'id' => (string) $found['id'],
+                'title' => (string) $found['title'],
+                'divisions' => $divs,
+                'users' => $users,
+            ],
+        ];
     }
 
     /** Simpan daftar menu yang boleh dilihat pengguna tertentu (Ruang Bersama + sembunyikan menu pribadi). */
@@ -116,22 +212,62 @@ class UserController extends Controller
             'shared_mode' => ['required', Rule::in(['division', 'custom'])],
             'shared_menu_ids' => ['nullable', 'array', 'max:200'],
             'shared_menu_ids.*' => ['required', 'string', 'max:80'],
+            'shared_submenus' => ['nullable', 'array', 'max:200'],
+            'shared_submenus.*' => ['array', 'max:200'],
+            'shared_submenus.*.*' => ['required', 'string', 'max:80'],
+            'admin_menu_ids' => ['nullable', 'array', 'max:200'],
+            'admin_menu_ids.*' => ['required', 'string', 'max:80'],
+            'admin_submenus' => ['nullable', 'array', 'max:200'],
+            'admin_submenus.*' => ['array', 'max:200'],
+            'admin_submenus.*.*' => ['required', 'string', 'max:80'],
             'hidden_menu_ids' => ['nullable', 'array', 'max:200'],
             'hidden_menu_ids.*' => ['required', 'string', 'max:80'],
         ]);
 
         $uid = (string) $user->id;
         $sharedIds = array_values(array_unique(array_map('strval', $d['shared_menu_ids'] ?? [])));
+        $adminIds = array_values(array_unique(array_map('strval', $d['admin_menu_ids'] ?? [])));
         $hiddenIds = array_values(array_unique(array_map('strval', $d['hidden_menu_ids'] ?? [])));
+        $normalizeSubMap = function (array $raw): array {
+            $out = [];
+            foreach ($raw as $mid => $pageIds) {
+                $out[(string) $mid] = array_values(array_unique(array_map('strval', (array) $pageIds)));
+            }
 
-        $st = Store::update('settings', function ($old) use ($uid, $d, $sharedIds, $hiddenIds) {
+            return $out;
+        };
+        $subMap = $normalizeSubMap($d['shared_submenus'] ?? []);
+        $adminSubMap = $normalizeSubMap($d['admin_submenus'] ?? []);
+
+        $st = Store::update('settings', function ($old) use ($uid, $d, $sharedIds, $subMap, $adminIds, $adminSubMap, $hiddenIds) {
             $old['user_shared_menus'] ??= [];
+            $old['user_shared_submenus'] ??= [];
+            $old['user_admin_menus'] ??= [];
+            $old['user_admin_submenus'] ??= [];
             $old['user_hidden_menus'] ??= [];
 
             if ($d['shared_mode'] === 'division') {
                 unset($old['user_shared_menus'][$uid]);
             } else {
                 $old['user_shared_menus'][$uid] = $sharedIds;
+            }
+
+            if ($subMap) {
+                $old['user_shared_submenus'][$uid] = $subMap;
+            } else {
+                unset($old['user_shared_submenus'][$uid]);
+            }
+
+            if ($adminIds) {
+                $old['user_admin_menus'][$uid] = $adminIds;
+            } else {
+                unset($old['user_admin_menus'][$uid]);
+            }
+
+            if ($adminSubMap) {
+                $old['user_admin_submenus'][$uid] = $adminSubMap;
+            } else {
+                unset($old['user_admin_submenus'][$uid]);
             }
 
             if ($hiddenIds) {
@@ -145,6 +281,9 @@ class UserController extends Controller
 
         return [
             'user_shared_menus' => (object) ($st['user_shared_menus'] ?? []),
+            'user_shared_submenus' => (object) ($st['user_shared_submenus'] ?? []),
+            'user_admin_menus' => (object) ($st['user_admin_menus'] ?? []),
+            'user_admin_submenus' => (object) ($st['user_admin_submenus'] ?? []),
             'user_hidden_menus' => (object) ($st['user_hidden_menus'] ?? []),
         ];
     }
@@ -174,6 +313,9 @@ class UserController extends Controller
                 'divisions' => $divs,
                 'access' => $access,
                 'user_shared_menus' => $old['user_shared_menus'] ?? [],
+                'user_shared_submenus' => $old['user_shared_submenus'] ?? [],
+                'user_admin_menus' => $old['user_admin_menus'] ?? [],
+                'user_admin_submenus' => $old['user_admin_submenus'] ?? [],
                 'user_hidden_menus' => $old['user_hidden_menus'] ?? [],
             ];
 

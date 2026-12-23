@@ -2,20 +2,25 @@ import { Component, createContext, useCallback, useContext, useEffect, useRef, u
 import GridLayout, { useContainerWidth, verticalCompactor } from 'react-grid-layout'
 import 'react-grid-layout/css/styles.css'
 import { PERIODS, evalMetric, fmt, metricsFor, rupiah, sourceOf } from './connectors'
-import { api, clearSourceCache, getToken, resolveLink, setToken, sourceData } from './api'
+import { api, clearSourceCache, getToken, peekSourceData, resolveLink, setToken, sourceData } from './api'
 import { SYS_PAGES, MenuManager, SourcesPage, UsersPage } from './Settings'
 import { moveNavItem } from './navOrder'
+import ColorControls from './ColorPicker'
 import PrintReport from './PrintReport'
 
 // The signed-in user, so blocks can hide data sources the role may not see.
 const UserCtx = createContext(null)
 // Sumber data yang boleh dilihat akun ini, dari GET /api/meta.
 const MetaCtx = createContext({ sources: [] })
-import { COLS, SWATCHES, ICON_NAMES, Icon, TEMPLATES, LAYOUTS } from './graphics'
+import { COLS, ICON_NAMES, Icon, TEMPLATES, LAYOUTS } from './graphics'
 
 // Login, pengguna, akses, sumber data, dan susunan menu per akun ada di backend portal (backend/).
 const uid = () => Math.random().toString(36).slice(2, 9)
 const today = () => new Date().toISOString().slice(0, 10)
+const readHashNav = () => {
+  const p = new URLSearchParams((location.hash || '').replace(/^#/, ''))
+  return { view: p.get('view') || null, page: p.get('page') || null, sys: p.get('sys') || null }
+}
 
 // Status words get a colour chip; colour carries a real state only (PCM DESIGN.md).
 const STATUS = { Aktif: 'ok', Lunas: 'ok', Selesai: 'ok', Perpanjang: 'warn', Pending: 'warn', Interview: 'warn', 'Tes teknis': 'warn', Kedaluwarsa: 'bad', Telat: 'bad' }
@@ -47,6 +52,43 @@ const safeHref = url => {
 const normLink = l => Array.isArray(l)
   ? [String(l[0] ?? ''), String(l[1] ?? ''), inferLinkKind(l[1], l[2]), String(l[3] ?? '')]
   : ['', '', 'link', '']
+
+function blockMatchesQuery(b, q, subs, sources) {
+  if (!q || b.type === 'empty') return true
+  const base = `${b.title || ''} ${b.text || ''} ${b.body || ''} ${b.caption || ''} ${b.author || ''} ${b.label || ''} ${b.url || ''}`.toLowerCase()
+  if (base.includes(q)) return true
+  if (b.type === 'links') {
+    return (b.links || []).some(raw => {
+      const [label, url, , note] = normLink(raw)
+      return `${label} ${url} ${note}`.toLowerCase().includes(q)
+    })
+  }
+  if (b.type === 'table') {
+    return (b.rows || []).some(r => (r || []).some(c => String(c ?? '').toLowerCase().includes(q)))
+  }
+  if (b.type === 'timeline') {
+    return (b.items || []).some(it => `${it?.[0] || ''} ${it?.[1] || ''}`.toLowerCase().includes(q))
+  }
+  if (b.type === 'shortcuts') {
+    return (subs || []).some(p => (p.title || '').toLowerCase().includes(q))
+  }
+  if (b.type === 'data') {
+    const source = sources.find(s => s.id === sourceOf(b.metric))
+    if (!source) return false
+    if ((source.name || '').toLowerCase().includes(q)) return true
+    const per = PERIODS[source.id] ? b.periode || 'semua' : undefined
+    const payload = peekSourceData(source.id, per)
+    if (!payload) return true
+    const m = evalMetric(b.metric, source, payload)
+    if (!m) return false
+    if ((m.label || '').toLowerCase().includes(q)) return true
+    if (m.sub && String(m.sub(payload.data || {})).toLowerCase().includes(q)) return true
+    if (m.kind === 'list') return (m.value || []).some(r => (r || []).some(c => String(c ?? '').toLowerCase().includes(q)))
+    if (m.kind === 'bars') return (m.value || []).some(([l, n]) => `${l} ${n}`.toLowerCase().includes(q))
+    return String(m.value ?? '').toLowerCase().includes(q)
+  }
+  return false
+}
 
 const TYPES = {
   text: { label: 'Teks', ico: 't_text', w: 8, h: 8, make: () => ({ title: 'Catatan', body: '' }) },
@@ -87,26 +129,65 @@ export default function App() {
   const [saveState, setSaveState] = useState('') // '' | 'saving' | 'error'
   const saveTimer = useRef(null)
   const pending = useRef(null)
+  const personalMenusRef = useRef(null)
+  const personalRev = useRef(0)
   const sharedTimer = useRef(null)
   const sharedPending = useRef(null)
+  const sharedMenusRef = useRef([])
+  const sharedRev = useRef(0)
   const [iconTarget, setIconTarget] = useState(null) // { scope: 'shared' | 'personal', kind: 'menu' | 'page', menuId?, id }
   const [query, setQuery] = useState('')
+  const [pageQuery, setPageQuery] = useState('')
   const [printedAt, setPrintedAt] = useState('')
+  const [printOpen, setPrintOpen] = useState(false)
   const searchRef = useRef(null)
+  const mainRef = useRef(null)
   // Akun yang login, dari backend. undefined = sedang memeriksa token tersimpan.
   const [user, setUser] = useState(() => (getToken() ? undefined : null))
   const [meta, setMeta] = useState({ sources: [], divisions: [] })
   const [people, setPeople] = useState([]) // admin: daftar akun untuk "Lihat portal akun"
+  const [viewId, setViewId] = useState(() => readHashNav().view) // admin can inspect another account, read-only
+  const [pageId, setPageIdRaw] = useState(() => readHashNav().page)
+  const [sys, setSys] = useState(() => readHashNav().sys) // settings page: menu | sources | users
+  const [editing, setEditing] = useState(false)
+  const [sel, setSel] = useState(null) // block open in the side inspector
   const reloadMeta = useCallback(() => api('/meta').then(setMeta).catch(() => {}), [])
+  const resetSession = useCallback(() => {
+    clearTimeout(saveTimer.current)
+    clearTimeout(sharedTimer.current)
+    pending.current = null
+    sharedPending.current = null
+    personalMenusRef.current = null
+    sharedMenusRef.current = []
+    setToken(null)
+    setUser(null)
+    setViewId(null)
+    setSys(null)
+    setSpaces({})
+    setSharedMenus([])
+    setPageIdRaw(null)
+    setSel(null)
+    setSaveState('')
+    history.replaceState(null, '', location.pathname + location.search)
+  }, [])
   useEffect(() => { if (user === undefined) api('/me').then(r => setUser(r.user)).catch(() => setUser(null)) }, [user])
-  useEffect(() => { const out = () => setUser(null); addEventListener('portal:logout', out); return () => removeEventListener('portal:logout', out) }, [])
+  useEffect(() => { addEventListener('portal:logout', resetSession); return () => removeEventListener('portal:logout', resetSession) }, [resetSession])
   useEffect(() => {
-    if (!user) { setSharedMenus([]); setSharedLoaded(false); setSharedCanEdit(false); return }
+    if (!user) { setSharedMenus([]); sharedMenusRef.current = []; setSharedLoaded(false); setSharedCanEdit(false); return }
     clearSourceCache(); reloadMeta()
     if (user.admin) api('/users').then(r => setPeople(r.users)).catch(() => {})
     let live = true
     api('/shared-spaces')
-      .then(r => { if (!live) return; setSharedMenus(r.menus || []); setSharedCanEdit(!!r.can_edit); setSharedLoaded(true) })
+      .then(r => {
+        if (!live) return
+        if (!sharedPending.current) {
+          const list = r.menus || []
+          sharedMenusRef.current = list
+          setSharedMenus(list)
+        }
+        setSharedCanEdit(!!r.can_edit)
+        setSharedLoaded(true)
+      })
       .catch(() => { if (live) setSharedLoaded(true) })
     return () => { live = false }
   }, [user, reloadMeta])
@@ -121,12 +202,14 @@ export default function App() {
     addEventListener('beforeprint', onBeforePrint)
     return () => { removeEventListener('keydown', onKey); removeEventListener('beforeprint', onBeforePrint) }
   }, [])
-  const [viewId, setViewId] = useState(null) // admin can inspect another account, read-only
-  const [pageId, setPageIdRaw] = useState(null)
-  const [sys, setSys] = useState(null) // settings page: menu | sources | users
-  const setPageId = id => { setSys(null); setPageIdRaw(id); setSel(null) }
-  const [editing, setEditing] = useState(false)
-  const [sel, setSel] = useState(null) // block open in the side inspector
+  useEffect(() => {
+    const onHash = () => {
+      const h = readHashNav()
+      setViewId(h.view); setPageIdRaw(h.page); setSys(h.sys); setSel(null)
+    }
+    addEventListener('hashchange', onHash)
+    return () => removeEventListener('hashchange', onHash)
+  }, [])
   const [picker, setPicker] = useState(null) // 'row' | 'block' | { fill: slotId }
   const [navOpen, setNavOpen] = useState(false) // phone drawer
   useEffect(() => setNavOpen(false), [pageId, viewId, sys])
@@ -150,30 +233,94 @@ export default function App() {
     let live = true
     setSpaceErr('')
     api(ownerId === user.id ? '/spaces' : `/spaces/${ownerId}`)
-      .then(r => live && setSpaces(s => ({ ...s, [ownerId]: r.menus || [] })))
+      .then(r => {
+        if (!live) return
+        if (ownerId === user.id && pending.current) return
+        const list = r.menus || []
+        if (ownerId === user.id) personalMenusRef.current = list
+        setSpaces(s => ({ ...s, [ownerId]: list }))
+      })
       .catch(e => live && setSpaceErr(e.message))
     return () => { live = false }
   }, [ownerId, user?.id])
-  // Simpan ke server 400 ms sesudah perubahan terakhir, supaya geser/ubah ukuran blok tidak mengirim puluhan permintaan.
-  const flush = useCallback(() => {
+  // Simpan ke server 350 ms sesudah perubahan terakhir, simpan ulang otomatis kalau gagal, dan kirim via keepalive saat tab ditutup/refresh.
+  const flush = useCallback((keepalive = false) => {
     clearTimeout(saveTimer.current)
     const menus = pending.current
     if (!menus) return
-    pending.current = null
-    api('/spaces', { method: 'PUT', body: { menus } }).then(() => setSaveState(s => (pending.current || sharedPending.current ? s : '')), () => setSaveState('error'))
+    const rev = personalRev.current
+    api('/spaces', { method: 'PUT', body: { menus }, keepalive }).then(() => {
+      if (personalRev.current === rev) {
+        pending.current = null
+        setSaveState(sharedPending.current ? 'saving' : '')
+      } else {
+        clearTimeout(saveTimer.current)
+        saveTimer.current = setTimeout(() => flush(), 120)
+      }
+    }, () => {
+      if (!pending.current) return
+      setSaveState('error')
+      clearTimeout(saveTimer.current)
+      saveTimer.current = setTimeout(() => flush(), 3000)
+    })
   }, [])
-  const flushShared = useCallback(() => {
+  const flushShared = useCallback((keepalive = false) => {
     clearTimeout(sharedTimer.current)
     const menus = sharedPending.current
     if (!menus) return
-    sharedPending.current = null
-    api('/shared-spaces', { method: 'PUT', body: { menus } }).then(() => setSaveState(s => (pending.current || sharedPending.current ? s : '')), () => setSaveState('error'))
+    const rev = sharedRev.current
+    api('/shared-spaces', { method: 'PUT', body: { menus }, keepalive }).then(() => {
+      if (sharedRev.current === rev) {
+        sharedPending.current = null
+        setSaveState(pending.current ? 'saving' : '')
+      } else {
+        clearTimeout(sharedTimer.current)
+        sharedTimer.current = setTimeout(() => flushShared(), 120)
+      }
+    }, () => {
+      if (!sharedPending.current) return
+      setSaveState('error')
+      clearTimeout(sharedTimer.current)
+      sharedTimer.current = setTimeout(() => flushShared(), 3000)
+    })
   }, [])
   useEffect(() => {
-    const flushAll = () => { flush(); flushShared() }
-    addEventListener('beforeunload', flushAll)
-    return () => { removeEventListener('beforeunload', flushAll); flushAll() }
+    const onUnload = e => {
+      const hasLargeUnsaved = [pending.current, sharedPending.current].some(m => m && JSON.stringify({ menus: m }).length >= 60_000)
+      flush(true)
+      flushShared(true)
+      if (hasLargeUnsaved) {
+        e.preventDefault()
+        e.returnValue = ''
+      }
+    }
+    const onHide = () => {
+      if (document.visibilityState === 'hidden') {
+        flush(true)
+        flushShared(true)
+      }
+    }
+    addEventListener('beforeunload', onUnload)
+    addEventListener('pagehide', onHide)
+    document.addEventListener('visibilitychange', onHide)
+    return () => {
+      removeEventListener('beforeunload', onUnload)
+      removeEventListener('pagehide', onHide)
+      document.removeEventListener('visibilitychange', onHide)
+    }
   }, [flush, flushShared])
+  useEffect(() => {
+    if (!user) return
+    const p = new URLSearchParams()
+    if (viewId && user.admin) p.set('view', viewId)
+    if (sys) p.set('sys', sys)
+    else if (pageId) p.set('page', pageId)
+    const next = p.toString() ? '#' + p.toString() : location.pathname + location.search
+    if ((location.hash || '') !== (p.toString() ? '#' + p.toString() : '')) {
+      history.replaceState(null, '', next)
+    }
+  }, [user, viewId, pageId, sys])
+  const setPageId = id => { flush(); flushShared(); setSys(null); setPageIdRaw(id); setPageQuery(''); setSel(null) }
 
   if (user === undefined) return <div className="boot" aria-busy="true">Memuat portal...</div>
   if (!user) return <Login onLogin={(t, u) => { setToken(t); setUser(u) }} />
@@ -198,28 +345,29 @@ export default function App() {
   const canEditCurrent = isSharedView ? sharedCanEdit : own
 
   const save = fn => {
-    if (spaces[user.id] === undefined) return // belum termuat: jangan menimpa menu di server dengan daftar kosong
-    setSpaces(d => {
-      const next = structuredClone(d[user.id])
-      fn(next)
-      pending.current = next
-      return { ...d, [user.id]: next }
-    })
+    const base = personalMenusRef.current ?? spaces[user.id]
+    if (base === undefined) return // belum termuat: jangan menimpa menu di server dengan daftar kosong
+    const next = structuredClone(base)
+    fn(next)
+    personalMenusRef.current = next
+    personalRev.current += 1
+    pending.current = next
+    setSpaces(d => ({ ...d, [user.id]: next }))
     setSaveState('saving')
     clearTimeout(saveTimer.current)
-    saveTimer.current = setTimeout(flush, 400)
+    saveTimer.current = setTimeout(() => flush(), 350)
   }
   const saveShared = fn => {
     if (!sharedCanEdit) return
-    setSharedMenus(prev => {
-      const next = structuredClone(prev)
-      fn(next)
-      sharedPending.current = next
-      return next
-    })
+    const next = structuredClone(sharedMenusRef.current)
+    fn(next)
+    sharedMenusRef.current = next
+    sharedRev.current += 1
+    sharedPending.current = next
+    setSharedMenus(next)
     setSaveState('saving')
     clearTimeout(sharedTimer.current)
-    sharedTimer.current = setTimeout(flushShared, 400)
+    sharedTimer.current = setTimeout(() => flushShared(), 350)
   }
   const saveFor = scope => (scope === 'shared' ? saveShared : save)
   const setNavIcon = (t, icon) => saveFor(t.scope)(ms => {
@@ -238,6 +386,16 @@ export default function App() {
     setPageId(id)
   }
   const addPage = (menuId, t, scope = 'personal') => { const id = uid(); saveFor(scope)(ms => ms.find(m => m.id === menuId).pages.push({ id, title: t, blocks: [] })); setPageId(id) }
+  const sharePersonalMenu = menuId => {
+    const src = menus.find(m => m.id === menuId)
+    if (!src || !own || !sharedCanEdit) return
+    const copy = structuredClone(src)
+    copy.divisions = copy.divisions || []
+    copy.users = copy.users || []
+    saveShared(ms => { ms.push(copy) })
+    save(ms => { const idx = ms.findIndex(m => m.id === menuId); if (idx >= 0) ms.splice(idx, 1) })
+  }
+  const reloadShared = () => api('/shared-spaces').then(r => { if (!sharedPending.current) { const list = r.menus || []; sharedMenusRef.current = list; setSharedMenus(list) } setSharedCanEdit(!!r.can_edit) }).catch(() => {})
   const isEditing = canEditCurrent && editing
   const selBlock = page?.blocks?.find(b => b.id === sel)
   const changeBlock = nb => {
@@ -268,20 +426,69 @@ export default function App() {
     })
     if (pinnedNow) reveal(nb.id)
   }
-  const printPage = () => {
+  const printPage = ({ mode = 'report', orientation = 'landscape', fitOnePage = false } = {}) => {
     if (!page) return
-    setPrintedAt(new Date().toLocaleString('id-ID', { dateStyle: 'long', timeStyle: 'short' }))
+    setPrintOpen(false)
+    const now = new Date()
+    const pad = n => String(n).padStart(2, '0')
+    const stamp = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`
+    const safePage = String(page.title || 'Halaman').replace(/[\\/:*?"<>|]+/g, '-').trim() || 'Halaman'
+    setPrintedAt(now.toLocaleString('id-ID', { dateStyle: 'long', timeStyle: 'short' }))
     const run = () => {
+      const root = document.documentElement
       const prev = document.title
-      const label = isMenuView ? page.title : `${menu.title} - ${page.title}`
-      document.title = `Laporan - ${label} - ${today()}`
-      const restore = () => { document.title = prev; removeEventListener('afterprint', restore) }
+      document.title = `${safePage} - ${stamp}`
+      root.dataset.printMode = mode
+
+      let styleEl = document.getElementById('portal-print-page')
+      if (!styleEl) {
+        styleEl = document.createElement('style')
+        styleEl.id = 'portal-print-page'
+        document.head.appendChild(styleEl)
+      }
+      const isLandscape = mode === 'page' && orientation === 'landscape'
+      styleEl.textContent = mode === 'page'
+        ? `@page { size: A4 ${isLandscape ? 'landscape' : 'portrait'}; margin: 10mm; }`
+        : '@page { size: A4 portrait; margin: 14mm 12mm; }'
+
+      if (mode === 'page' && mainRef.current) {
+        const el = mainRef.current
+        const cs = getComputedStyle(el)
+        const padX = (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0)
+        const padY = (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0)
+        const cw = Math.max(320, Math.round(el.clientWidth - padX))
+        const canvasEl = el.querySelector('.canvas')
+        const contentW = Math.max(cw + 20, canvasEl ? canvasEl.clientWidth : cw + 20)
+        const contentH = Math.max(200, Math.round(el.scrollHeight - padY))
+        const pxPerMm = 96 / 25.4
+        const paperW = ((isLandscape ? 277 : 190) * pxPerMm) - 8
+        const paperH = ((isLandscape ? 190 : 277) * pxPerMm) - 8
+        let zoom = Math.min(1, paperW / contentW)
+        if (fitOnePage) zoom = Math.min(zoom, paperH / contentH)
+        root.style.setProperty('--print-main-w', `${cw}px`)
+        root.style.setProperty('--print-zoom', zoom.toFixed(4))
+      } else {
+        root.style.removeProperty('--print-main-w')
+        root.style.removeProperty('--print-zoom')
+      }
+
+      let restored = false
+      const restore = () => {
+        if (restored) return
+        restored = true
+        document.title = prev
+        root.removeAttribute('data-print-mode')
+        root.style.removeProperty('--print-main-w')
+        root.style.removeProperty('--print-zoom')
+        document.getElementById('portal-print-page')?.remove()
+        removeEventListener('afterprint', restore)
+      }
       addEventListener('afterprint', restore)
       window.print()
       setTimeout(restore, 1500)
     }
     if (editing) { setEditing(false); setSel(null); setTimeout(run, 80) }
-    else setTimeout(run, 20)
+    else setTimeout(run, 40)
   }
   const searchResults = (() => {
     const q = query.trim().toLowerCase()
@@ -297,8 +504,14 @@ export default function App() {
               out.push({ key: `${pageRef.id}-${b.id}-${label}-${url}`, type: 'link', title: label || url, sub: `${ctx} · ${LINK_KINDS[kind].label}`, href: safeHref(url), pageId: pageRef.id, ico: LINK_KINDS[kind].ico })
             }
           }
+        } else if (b.type === 'table') {
+          const hay = `${b.title || ''} ${(b.rows || []).flat().join(' ')}`.toLowerCase()
+          if (hay.includes(q)) out.push({ key: `${pageRef.id}-${b.id}`, type: 'block', title: b.title || 'Tabel', sub: ctx, pageId: pageRef.id, ico: TYPES.table.ico })
+        } else if (b.type === 'timeline') {
+          const hay = `${b.title || ''} ${(b.items || []).flat().join(' ')}`.toLowerCase()
+          if (hay.includes(q)) out.push({ key: `${pageRef.id}-${b.id}`, type: 'block', title: b.title || 'Timeline', sub: ctx, pageId: pageRef.id, ico: TYPES.timeline.ico })
         } else if (b.type !== 'empty') {
-          const hay = `${b.title || ''} ${b.text || ''} ${b.body || ''}`.toLowerCase()
+          const hay = `${b.title || ''} ${b.text || ''} ${b.body || ''} ${b.caption || ''} ${b.author || ''} ${b.label || ''}`.toLowerCase()
           if (hay.includes(q)) out.push({ key: `${pageRef.id}-${b.id}`, type: 'block', title: b.title || b.text || 'Blok', sub: ctx, pageId: pageRef.id, ico: TYPES[b.type]?.ico || 'doc' })
         }
       }
@@ -435,14 +648,14 @@ export default function App() {
         <div className="me">
           <span className="avatar" aria-hidden="true">{initials(user.name)}</span>
           <div className="me-text"><b>{user.name}</b><small>{user.admin ? 'Administrator' : user.division}</small></div>
-          <button className="ghost xs" onClick={() => { flush(); flushShared(); api('/logout', { method: 'POST' }).catch(() => {}); setToken(null); setUser(null); setViewId(null); setSys(null); setSpaces({}); setSharedMenus([]); setPageIdRaw(null) }}><Icon name="logout" className="btnico" />Keluar</button>
+          <button className="ghost xs" onClick={() => { flush(); flushShared(); api('/logout', { method: 'POST' }).catch(() => {}); resetSession() }}><Icon name="logout" className="btnico" />Keluar</button>
         </div>
       </aside>
 
-      <main>
-        {sys === 'menu' ? <MenuManager menus={menus} save={save} sharedMenus={sharedMenus} saveShared={saveShared} canEditShared={sharedCanEdit} divisions={meta.divisions || []} ask={ask} go={setPageId} canEdit={own} ownerName={owner.name} />
+      <main ref={mainRef}>
+        {sys === 'menu' ? <MenuManager menus={menus} save={save} sharedMenus={sharedMenus} saveShared={saveShared} canEditShared={sharedCanEdit} divisions={meta.divisions || []} users={people} onShareMenu={sharePersonalMenu} ask={ask} go={setPageId} canEdit={own} ownerName={owner.name} />
         : sys === 'sources' && user.admin ? <SourcesPage ask={ask} goUsers={() => setSys('users')} onChanged={() => { clearSourceCache(); reloadMeta() }} />
-        : sys === 'users' && user.admin ? <UsersPage me={user} ask={ask} onChanged={(list, isSelf) => { setPeople(list); if (isSelf) api('/me').then(r => setUser(r.user)); clearSourceCache(); reloadMeta() }} onDeleted={id => setSpaces(d => { const n = { ...d }; delete n[id]; return n })} />
+        : sys === 'users' && user.admin ? <UsersPage me={user} ask={ask} onMenusChanged={reloadShared} onChanged={(list, isSelf) => { setPeople(list); if (isSelf) api('/me').then(r => setUser(r.user)); clearSourceCache(); reloadMeta() }} onDeleted={id => setSpaces(d => { const n = { ...d }; delete n[id]; return n })} />
         : spaceErr ? <div className="start"><p className="err">Susunan menu gagal dimuat: {spaceErr}</p></div>
         : !loaded ? <div className="start"><div className="skeleton" /></div>
         : !page ? (
@@ -463,11 +676,17 @@ export default function App() {
               {isMenuView && isSharedView && <nav className="crumb" aria-label="Lokasi"><span className="crumb-tag">Ruang Bersama</span></nav>}
               <h1 className="pagetitle">{page.icon && <Icon name={page.icon} className="pageico" />}{page.title}</h1>
               {isMenuView && !isEditing && <p className="pagemeta">{greet()}, {(user.name || '').split(' ')[0]}. {todayLong()}.</p>}
-              {saveState && <small className={'savestate ' + saveState}>{saveState === 'saving' ? 'Menyimpan...' : 'Gagal menyimpan. Perubahan dicoba lagi saat Anda mengubah sesuatu.'}</small>}
+              {saveState && <small className={'savestate ' + saveState}>{saveState === 'saving' ? 'Menyimpan...' : <>Gagal menyimpan. <button type="button" className="link" onClick={() => { setSaveState('saving'); flush(); flushShared() }}>Coba lagi</button></>}</small>}
             </div>
             <div className="pagehead-acts">
-              <button type="button" className="ghost" onClick={printPage} title="Cetak halaman ini sebagai laporan PDF"><Icon name="print" className="btnico" />Cetak PDF</button>
-              {canEditCurrent ? <button className={editing ? 'done' : ''} onClick={() => { setEditing(!editing); setSel(null) }}><Icon name={editing ? 'check' : 'edit'} className="btnico" />{editing ? 'Selesai' : 'Edit layout'}</button> : <span className="badge">{isSharedView ? 'Dikelola Admin' : 'Hanya lihat'}</span>}
+              {!isEditing && (
+                <div className="pagesearch">
+                  <Icon name="search" className="pagesearch-ico" />
+                  <input type="search" value={pageQuery} onChange={e => setPageQuery(e.target.value)} placeholder="Cari di halaman ini..." aria-label={'Cari data di ' + page.title} onKeyDown={e => e.key === 'Escape' && setPageQuery('')} />
+                </div>
+              )}
+              <button type="button" className="ghost" onClick={() => setPrintOpen(true)} title="Cetak halaman ini sebagai PDF"><Icon name="print" className="btnico" />Cetak PDF</button>
+              {canEditCurrent ? <button className={editing ? 'done' : ''} onClick={() => { if (editing) { flush(); flushShared() } else setPageQuery(''); setEditing(!editing); setSel(null) }}><Icon name={editing ? 'check' : 'edit'} className="btnico" />{editing ? 'Selesai' : 'Edit layout'}</button> : <span className="badge">{isSharedView ? 'Dikelola Admin' : 'Hanya lihat'}</span>}
             </div>
           </div>
           {isEditing && <div className="palette" role="toolbar" aria-label="Tambah ke kanvas">
@@ -478,10 +697,25 @@ export default function App() {
               {Object.entries(TEMPLATES).map(([k, t]) => <option key={k} value={k}>{t.label}</option>)}
             </select>
           </div>}
-          <Canvas key={page.id} blocks={page.blocks || []} editable={isEditing} ask={ask} subs={menu.pages || []} go={setPageId} sel={selBlock?.id} onSelect={setSel} onFill={id => setPicker({ fill: id })}
-            onLayout={l => editPage(p => { p.blocks = p.blocks.map(b => { if (b.pinned) return b; const g = l.find(x => x.i === b.id); return g ? { ...b, x: g.x, y: g.y, w: g.w, h: g.h } : b }) })}
-            onChange={changeBlock}
-            onDelete={id => { editPage(p => { p.blocks = p.blocks.filter(b => b.id !== id) }); setSel(null) }} />
+          {(() => {
+            const pq = !isEditing ? pageQuery.trim().toLowerCase() : ''
+            const allBlocks = page.blocks || []
+            const filtered = pq ? allBlocks.filter(b => blockMatchesQuery(b, pq, menu.pages || [], meta.sources || [])) : allBlocks
+            if (pq && !filtered.length) {
+              return (
+                <div className="blank search-empty">
+                  <p className="muted">Tidak ada data yang cocok dengan "{pageQuery.trim()}" di halaman ini.</p>
+                  <button type="button" className="ghost xs" onClick={() => setPageQuery('')}>Tampilkan semua</button>
+                </div>
+              )
+            }
+            return (
+              <Canvas key={page.id} blocks={filtered} editable={isEditing} search={pq} ask={ask} subs={menu.pages || []} go={setPageId} sel={selBlock?.id} onSelect={setSel} onFill={id => setPicker({ fill: id })}
+                onLayout={l => editPage(p => { p.blocks = p.blocks.map(b => { if (b.pinned) return b; const g = l.find(x => x.i === b.id); return g ? { ...b, x: g.x, y: g.y, w: g.w, h: g.h } : b }) })}
+                onChange={changeBlock}
+                onDelete={id => { editPage(p => { p.blocks = p.blocks.filter(b => b.id !== id) }); setSel(null) }} />
+            )
+          })()}
           <PrintReport page={page} menu={menu} subs={menu.pages || []} isMenuView={isMenuView} isSharedView={isSharedView} owner={owner} user={user} sources={meta.sources || []} printedAt={printedAt} />
         </>}
       </main>
@@ -493,6 +727,7 @@ export default function App() {
         onRow={cols => { addRow(cols); setPicker(null) }}
         onBlock={type => { picker.fill ? fillSlot(picker.fill, type) : addBlock(type); setPicker(null) }} />}
       {dialog && <Dialog title={dialog.title} body={dialog.body} onYes={dialog.run} onClose={() => setDialog(null)} />}
+      {printOpen && page && <PrintDialog pageTitle={page.title} onPrint={printPage} onClose={() => setPrintOpen(false)} />}
       {iconItem && <IconModal title={iconItem.title} value={iconItem.icon} onPick={icon => { setNavIcon(iconTarget, icon); setIconTarget(null) }} onClose={() => setIconTarget(null)} />}
     </div>
     </MetaCtx.Provider>
@@ -518,16 +753,71 @@ function Dialog({ title, body, onYes, onClose }) {
   )
 }
 
+function PrintDialog({ pageTitle, onPrint, onClose }) {
+  const [mode, setMode] = useState('report')
+  const [orientation, setOrientation] = useState('landscape')
+  const [fitOnePage, setFitOnePage] = useState(false)
+  useEffect(() => { const k = e => e.key === 'Escape' && onClose(); addEventListener('keydown', k); return () => removeEventListener('keydown', k) }, [onClose])
+  return (
+    <div className="backdrop" onClick={onClose}>
+      <div className="dialog print-dlg" role="dialog" aria-modal="true" aria-labelledby="print-dlg-t" onClick={e => e.stopPropagation()}>
+        <h2 id="print-dlg-t">Cetak PDF</h2>
+        <p className="muted">Pilih format tampilan PDF untuk halaman "{pageTitle || 'Halaman'}".</p>
+        <div className="print-opts" role="radiogroup" aria-label="Pilihan tampilan PDF">
+          <button type="button" role="radio" aria-checked={mode === 'report'} className={'print-opt' + (mode === 'report' ? ' active' : '')} onClick={() => setMode('report')}>
+            <span className="print-opt-radio" aria-hidden="true" />
+            <span>
+              <b>Laporan formal (tampilan sekarang)</b>
+              <small>Format dokumen perusahaan dalam tabel ringkasan dan lampiran.</small>
+            </span>
+          </button>
+          <button type="button" role="radio" aria-checked={mode === 'page'} className={'print-opt' + (mode === 'page' ? ' active' : '')} onClick={() => setMode('page')}>
+            <span className="print-opt-radio" aria-hidden="true" />
+            <span>
+              <b>Tampilan halaman 1:1 (sesuai layar)</b>
+              <small>Mencetak persis seperti halaman di layar lengkap dengan warna card, grid, dan grafik.</small>
+            </span>
+          </button>
+        </div>
+        {mode === 'page' && (
+          <div className="print-subopts">
+            <div className="print-subrow">
+              <span>Orientasi kertas</span>
+              <div className="seg" role="group" aria-label="Orientasi kertas">
+                <button type="button" className={orientation === 'landscape' ? 'on' : ''} onClick={() => setOrientation('landscape')}>Lanskap</button>
+                <button type="button" className={orientation === 'portrait' ? 'on' : ''} onClick={() => setOrientation('portrait')}>Potret</button>
+              </div>
+            </div>
+            <div className="print-subrow">
+              <span>Skala halaman</span>
+              <div className="seg" role="group" aria-label="Skala halaman">
+                <button type="button" className={!fitOnePage ? 'on' : ''} onClick={() => setFitOnePage(false)}>Pas lebar</button>
+                <button type="button" className={fitOnePage ? 'on' : ''} onClick={() => setFitOnePage(true)}>1 halaman penuh</button>
+              </div>
+            </div>
+          </div>
+        )}
+        <div className="dialog-acts">
+          <button type="button" className="ghost" onClick={onClose}>Batal</button>
+          <button type="button" autoFocus onClick={() => onPrint({ mode, orientation, fitOnePage })}>
+            <Icon name="print" className="btnico" />Cetak PDF
+          </button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
 // Column guides drawn behind the grid in edit mode, matching the 24 columns and 10px gutters exactly.
 const guides = width => { const g = width < 700 ? 4 : 10, col = (width - g * (COLS + 1)) / COLS; return { backgroundImage: `repeating-linear-gradient(to right, transparent 0 ${g}px, rgba(48,65,155,.06) ${g}px ${col + g}px)`, backgroundPositionX: 0 } }
 
-function Canvas({ blocks: all, editable, onLayout, onChange, onDelete, ask, subs, go, sel, onSelect, onFill }) {
+function Canvas({ blocks: all, editable, search = '', onLayout, onChange, onDelete, ask, subs, go, sel, onSelect, onFill }) {
   const { width, containerRef, mounted } = useContainerWidth()
   // Rule: pinned blocks stay at the top; unpinned blocks float up around them (vertical compaction).
   const blocks = [...(editable ? all : all.filter(b => b.type !== 'empty'))].sort((a, c) => ((c.pinned ? 1 : 0) - (a.pinned ? 1 : 0)) || (a.y - c.y) || (a.x - c.x))
   const layout = blocks.map(b => ({ i: b.id, x: b.x, y: b.y, w: b.w, h: b.h, minW: 1, minH: TYPES[b.type]?.minH || 2, static: !!b.pinned }))
   const same = l => l.every(g => { const b = blocks.find(x => x.id === g.i); return b && b.x === g.x && b.y === g.y && b.w === g.w && b.h === g.h })
-  const render = b => <Block b={b} editable={editable} selected={sel === b.id} onSelect={() => onSelect(b.id)} onFill={() => onFill(b.id)} subs={subs} go={go} onChange={onChange} onDelete={() => b.type === 'empty' ? onDelete(b.id) : ask(`Hapus ${b.title}?`, 'Blok ini akan dihapus dari kanvas.', () => onDelete(b.id))} />
+  const render = b => <Block b={b} editable={editable} search={search} selected={sel === b.id} onSelect={() => onSelect(b.id)} onFill={() => onFill(b.id)} subs={subs} go={go} onChange={onChange} onDelete={() => b.type === 'empty' ? onDelete(b.id) : ask(`Hapus ${b.title}?`, 'Blok ini akan dihapus dari kanvas.', () => onDelete(b.id))} />
   // Phones keep the laptop layout: same 24 columns and positions, columns just get narrower; text is set smaller.
   const compact = mounted && width < 700
   return (
@@ -609,7 +899,7 @@ function Login({ onLogin }) {
 }
 
 // mode "canvas" renders the block; mode "inspector" renders the same block's editors in the side panel.
-function Block({ b, editable, onChange, onDelete, subs, go, mode = 'canvas', selected, onSelect, onFill }) {
+function Block({ b, editable, search = '', onChange, onDelete, subs, go, mode = 'canvas', selected, onSelect, onFill }) {
   const [err, setErr] = useState('')
   const { sources } = useContext(MetaCtx)
   const editing = mode === 'inspector'
@@ -625,13 +915,20 @@ function Block({ b, editable, onChange, onDelete, subs, go, mode = 'canvas', sel
   const dataSource = b.type === 'data' ? sources.find(s => s.id === sourceOf(b.metric)) : null
   const dataHref = !editable && !editing && b.type === 'data' ? safeHref(b.url || dataSource?.web_url || '') : ''
   const framed = !b.frameless
-  const style = b.bg && !editing && !ACCENT.has(b.type) ? { background: b.bg, color: b.fg, borderColor: b.bg } : undefined
+  const hasBg = !!b.bg && !ACCENT.has(b.type)
+  const hasFg = !!b.fg && (!ACCENT.has(b.type) || b.type === 'progress' || b.type === 'quote')
+  const style = !editing && (hasBg || hasFg)
+    ? {
+        ...(hasBg ? { background: b.bg, borderColor: b.bg } : {}),
+        ...(hasFg ? { color: b.fg } : {}),
+      }
+    : undefined
   return (
     <section
       onDoubleClick={editable ? onSelect : undefined}
       onClick={dataHref ? e => { if (!e.target.closest('button, a, input, select, textarea')) window.open(dataHref, '_blank', 'noopener,noreferrer') } : undefined}
       title={dataHref ? 'Klik untuk membuka di web asli: ' + dataHref : undefined}
-      className={'card' + (editing ? ' is-editing' : '') + (selected ? ' selected' : '') + (b.pinned ? ' pinned' : '') + (framed ? '' : ' frameless') + (b.small ? ' small' : '') + (b.bg && !ACCENT.has(b.type) ? ' tinted' : '') + (NOTITLE.has(b.type) && b.type !== 'heading' && b.type !== 'image' ? ' bare-' + b.type : '') + (b.shape ? ' shape-' + b.shape : '') + (editable && !b.pinned ? ' drag' : '') + (dataHref ? ' has-link' : '')}
+      className={'card' + (editing ? ' is-editing' : '') + (selected ? ' selected' : '') + (b.pinned ? ' pinned' : '') + (framed ? '' : ' frameless') + (b.small ? ' small' : '') + (hasBg ? ' tinted' : '') + (hasFg ? ' custom-fg' : '') + (NOTITLE.has(b.type) && b.type !== 'heading' && b.type !== 'image' ? ' bare-' + b.type : '') + (b.shape ? ' shape-' + b.shape : '') + (editable && !b.pinned ? ' drag' : '') + (dataHref ? ' has-link' : '')}
       style={style}>
       {editable && b.pinned && <span className="pin-tag" title="Dipin di paling atas"><Icon name="pin" />Dipin di atas</span>}
       {editable && <span className="cardacts">
@@ -686,7 +983,9 @@ function Block({ b, editable, onChange, onDelete, subs, go, mode = 'canvas', sel
         {b.type === 'links' && (editing
           ? <LinksEditor links={b.links || []} onChange={links => set({ links })} />
           : (() => {
-              const items = (b.links || []).map(normLink).filter(([, url]) => safeHref(url))
+              const allItems = (b.links || []).map(normLink).filter(([, url]) => safeHref(url))
+              const matchedItems = search ? allItems.filter(([label, url, , note]) => `${label} ${url} ${note}`.toLowerCase().includes(search)) : allItems
+              const items = matchedItems.length ? matchedItems : allItems
               return items.length ? (
                 <ul className="drive-links">
                   {items.map(([label, url, kind, note], i) => {
@@ -711,19 +1010,33 @@ function Block({ b, editable, onChange, onDelete, subs, go, mode = 'canvas', sel
             })())}
 
         {b.type === 'table' && (editing
-          ? <><small className="muted">Baris pertama = header, kolom dipisah ;</small><textarea value={lines(b.rows, ' ; ')} onChange={e => set({ rows: parse(e.target.value, ';') })} /></>
-          : <table><thead><tr>{b.rows[0]?.map((h, i) => <th key={i}>{h}</th>)}</tr></thead>
-              <tbody>{b.rows.slice(1).map((r, i) => <tr key={i}>{r.map((c, j) => <td key={j}>{STATUS[c] ? <span className={"chip " + STATUS[c]}>{c}</span> : c}</td>)}</tr>)}</tbody></table>)}
+          ? <><small className="muted">Baris pertama = header, kolom dipisah ;</small><LinesInput value={lines(b.rows, ' ; ')} onParse={v => set({ rows: parse(v, ';') })} /></>
+          : (() => {
+              const bodyRows = b.rows.slice(1)
+              const matchedRows = search ? bodyRows.filter(r => (r || []).some(c => String(c ?? '').toLowerCase().includes(search))) : bodyRows
+              const shownRows = matchedRows.length ? matchedRows : bodyRows
+              return <table><thead><tr>{b.rows[0]?.map((h, i) => <th key={i}>{h}</th>)}</tr></thead>
+                <tbody>{shownRows.map((r, i) => <tr key={i}>{r.map((c, j) => <td key={j}>{STATUS[c] ? <span className={"chip " + STATUS[c]}>{c}</span> : c}</td>)}</tr>)}</tbody></table>
+            })())}
 
         {b.type === 'timeline' && (editing
-          ? <><small className="muted">Satu per baris: YYYY-MM-DD | kegiatan</small><textarea value={lines(b.items, ' | ')} onChange={e => set({ items: parse(e.target.value, '|') })} /></>
-          : <ol className="timeline">{[...b.items].sort((a, c) => (a[0] || '').localeCompare(c[0] || '')).map((it, i) => <li key={i} className={it[0] < today() ? 'past' : ''}><time>{it[0]}</time>{it[1]}</li>)}</ol>)}
+          ? <><small className="muted">Satu per baris: YYYY-MM-DD | kegiatan</small><LinesInput value={lines(b.items, ' | ')} onParse={v => set({ items: parse(v, '|') })} /></>
+          : (() => {
+              const sorted = [...b.items].sort((a, c) => (a[0] || '').localeCompare(c[0] || ''))
+              const matchedItems = search ? sorted.filter(it => `${it?.[0] || ''} ${it?.[1] || ''}`.toLowerCase().includes(search)) : sorted
+              const shownItems = matchedItems.length ? matchedItems : sorted
+              return <ol className="timeline">{shownItems.map((it, i) => <li key={i} className={it[0] < today() ? 'past' : ''}><time>{it[0]}</time>{it[1]}</li>)}</ol>
+            })())}
 
-        {b.type === 'shortcuts' && (subs.length
-          ? <div className="shortcuts">{subs.map(p => <button key={p.id} className="shortcut" onClick={() => go(p.id)}><span className="shortcut-top">{p.icon && <Icon name={p.icon} className="shortcut-ico" />}<b>{p.title}</b></span><small>{(p.blocks || []).filter(x => x.type !== 'empty').length} blok</small></button>)}</div>
-          : <p className="muted">Belum ada sub menu. Tambah lewat sidebar.</p>)}
+        {b.type === 'shortcuts' && (() => {
+          const matchedSubs = search ? subs.filter(p => (p.title || '').toLowerCase().includes(search)) : subs
+          const shownSubs = matchedSubs.length ? matchedSubs : subs
+          return shownSubs.length
+            ? <div className="shortcuts">{shownSubs.map(p => <button key={p.id} className="shortcut" onClick={() => go(p.id)}><span className="shortcut-top">{p.icon && <Icon name={p.icon} className="shortcut-ico" />}<b>{p.title}</b></span><small>{(p.blocks || []).filter(x => x.type !== 'empty').length} blok</small></button>)}</div>
+            : <p className="muted">Belum ada sub menu. Tambah lewat sidebar.</p>
+        })()}
 
-        {b.type === 'data' && (editing ? <MetricSelect b={b} set={set} /> : <DataView metric={b.metric} periode={b.periode} />)}
+        {b.type === 'data' && (editing ? <MetricSelect b={b} set={set} /> : <DataView metric={b.metric} periode={b.periode} search={search} />)}
 
         {b.type === 'embed' && (editing
           ? <input placeholder="URL embed (Google Sheet publish, Form, Looker Studio)" value={b.url} onChange={e => set({ url: e.target.value })} />
@@ -735,13 +1048,43 @@ function Block({ b, editable, onChange, onDelete, subs, go, mode = 'canvas', sel
   )
 }
 
+function LinesInput({ value, onParse }) {
+  const [raw, setRaw] = useState(value)
+  const focused = useRef(false)
+  useEffect(() => {
+    if (!focused.current) setRaw(value)
+  }, [value])
+  return (
+    <textarea
+      value={raw}
+      onFocus={() => { focused.current = true }}
+      onBlur={() => { focused.current = false; setRaw(value) }}
+      onChange={e => {
+        const next = e.target.value
+        setRaw(next)
+        onParse(next)
+      }}
+    />
+  )
+}
+
 function StylePanel({ b, set }) {
+  const isAccent = ACCENT.has(b.type)
+  const colorFields = isAccent
+    ? [
+        { key: 'accent', label: 'Warna aksen', value: b.accent, fallback: '#30419b', onChange: accent => set({ accent }) },
+        ...((b.type === 'progress' || b.type === 'quote')
+          ? [{ key: 'fg', label: 'Warna font', value: b.fg, fallback: '#141b34', onChange: fg => set({ fg }) }]
+          : []),
+      ]
+    : [
+        { key: 'bg', label: 'Warna latar card', value: b.bg, fallback: '#ffffff', onChange: bg => set({ bg }) },
+        { key: 'fg', label: 'Warna font', value: b.fg, fallback: '#141b34', onChange: fg => set({ fg }) },
+      ]
+
   return (
     <div className="stylepanel">
-      <div className="swatches" role="group" aria-label="Warna">
-        {SWATCHES.map(s => { const accent = ACCENT.has(b.type), on = accent ? b.accent === s.bg : (b.bg || '#ffffff') === s.bg
-          return <button key={s.name} title={s.name} aria-label={'Warna ' + s.name} className={'sw' + (on ? ' on' : '')} style={{ background: s.bg }} onClick={() => set(accent ? { accent: s.bg } : { bg: s.bg === '#ffffff' ? undefined : s.bg, fg: s.bg === '#ffffff' ? undefined : s.fg })} /> })}
-      </div>
+      <ColorControls fields={colorFields} />
       {!['divider', 'progress', 'badge', 'quote', 'image'].includes(b.type) && <IconPicker value={b.icon} onChange={icon => set({ icon })} />}
       <div className="stylerow">
         <span className="seg" role="group" aria-label="Rata teks">
@@ -874,7 +1217,7 @@ function IconModal({ title, value, onPick, onClose }) {
   )
 }
 
-function DataView({ metric, periode }) {
+function DataView({ metric, periode, search = '' }) {
   const { sources } = useContext(MetaCtx)
   const source = sources.find(s => s.id === sourceOf(metric))
   const per = source && PERIODS[source.id] ? periode || 'semua' : undefined
@@ -893,7 +1236,11 @@ function DataView({ metric, periode }) {
   const state = d.sample ? 'contoh' : d.stale ? 'lama' : 'live'
   const foot = <small className={'datafoot ' + state} title={state === 'contoh' ? 'Data contoh: alamat atau token sumber ini belum diisi di backend portal.' : d.stale ? 'Data lama: sumber sedang tidak bisa diakses. ' + (d.error || '') : ''}><i className={'dot' + (d.sample ? ' sample' : d.stale ? ' stale' : '')} /><span className="src">{source.name}{per && per !== 'semua' ? ', ' + PERIODS[source.id][per].toLowerCase() : ''}{state === 'contoh' ? ', data contoh' : state === 'lama' ? ', data lama' : ''}, </span>{when}<button type="button" className="refresh" title="Ambil ulang data dari sumber" aria-label={'Segarkan data ' + source.name} disabled={st.loading} onClick={st.reload}><Icon name="t_refresh" /></button></small>
   if (m.kind === 'list' && !v.length) return <div className="dataview"><p className="muted">Belum ada data periode ini.</p>{foot}</div>
-  if (m.kind === 'list') return <div className="dataview"><table><thead><tr>{m.cols.map(c => <th key={c}>{c}</th>)}</tr></thead><tbody>{v.map((r, i) => <tr key={i}>{r.map((c, j) => <td key={j}>{c}</td>)}</tr>)}</tbody></table>{foot}</div>
+  if (m.kind === 'list') {
+    const matched = search ? v.filter(r => (r || []).some(c => String(c ?? '').toLowerCase().includes(search))) : v
+    const shown = matched.length ? matched : v
+    return <div className="dataview"><table><thead><tr>{m.cols.map(c => <th key={c}>{c}</th>)}</tr></thead><tbody>{shown.map((r, i) => <tr key={i}>{r.map((c, j) => <td key={j}>{c}</td>)}</tr>)}</tbody></table>{foot}</div>
+  }
   if (m.kind === 'bars') { const max = Math.max(1, ...v.map(r => r[1])); return <div className="dataview"><div className="bars">{v.map(([l, n], i) => <div key={l + i} className="bar" title={`${l}: ${fmt(n)}`}><b>{n >= 1e6 ? rupiah(n).replace('Rp ', '') : n}</b><i style={{ height: (n / max * 100) + '%' }} /><span>{l}</span></div>)}</div>{foot}</div> }
   const big = m.kind === 'currency' ? rupiah(v) : m.kind === 'percent' ? v.toLocaleString('id-ID') + '%' : m.kind === 'ratio' ? <>{v[0]}<small> / {v[1]}</small></> : fmt(v)
   return (

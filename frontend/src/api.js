@@ -6,13 +6,15 @@ const KEY = 'skmi-portal-token'
 export const getToken = () => localStorage.getItem(KEY)
 export const setToken = t => (t ? localStorage.setItem(KEY, t) : localStorage.removeItem(KEY))
 
-export async function api(path, { method = 'GET', body } = {}) {
+export async function api(path, { method = 'GET', body, keepalive = false } = {}) {
+  const payload = body ? JSON.stringify(body) : undefined
   let res
   try {
     res = await fetch(BASE + path, {
       method,
       headers: { Accept: 'application/json', ...(body ? { 'Content-Type': 'application/json' } : {}), ...(getToken() ? { Authorization: 'Bearer ' + getToken() } : {}) },
-      body: body ? JSON.stringify(body) : undefined,
+      body: payload,
+      keepalive: keepalive && (!payload || payload.length < 60_000),
     })
   } catch {
     throw Object.assign(new Error('Backend portal tidak bisa dihubungi.'), { status: 0 })
@@ -29,6 +31,7 @@ export async function api(path, { method = 'GET', body } = {}) {
 
 // Data sumber disimpan sebentar di browser supaya banyak blok dari sumber yang sama cukup satu panggilan.
 const cache = new Map()
+const resolvedCache = new Map()
 export function sourceData(id, periode, refresh = false) {
   const key = id + (periode ? '?' + periode : '')
   const hit = cache.get(key)
@@ -37,9 +40,14 @@ export function sourceData(id, periode, refresh = false) {
   if (periode) q.set('periode', periode)
   if (refresh) q.set('refresh', '1')
   const p = api(`/sources/${encodeURIComponent(id)}/data` + (q.size ? '?' + q : ''))
+    .then(d => { resolvedCache.set(key, d); return d })
   cache.set(key, { p, at: Date.now() })
   p.catch(() => cache.delete(key))
   return p
 }
-export const clearSourceCache = () => cache.clear()
+export function peekSourceData(id, periode) {
+  if (!id) return null
+  return resolvedCache.get(id + (periode ? '?' + periode : '')) || null
+}
+export const clearSourceCache = () => { cache.clear(); resolvedCache.clear() }
 export const resolveLink = url => api('/links/resolve', { method: 'POST', body: { url } })

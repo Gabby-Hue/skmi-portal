@@ -1,5 +1,5 @@
 // Halaman pengaturan: Kelola menu (semua akun + ruang bersama admin), Sumber data dan Pengguna & akses (admin).
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Icon } from './graphics'
 import { metricsFor } from './connectors'
 import { moveNavItem } from './navOrder'
@@ -25,9 +25,10 @@ function Head({ title, sub, children }) {
 
 function Name({ value, onSave, label }) {
   const [v, setV] = useState(value)
-  useEffect(() => { setV(value) }, [value])
-  const done = () => { const t = v.trim(); t && t !== value ? onSave(t) : setV(value) }
-  return <input className="set-name" aria-label={label} value={v} onChange={e => setV(e.target.value)} onBlur={done} onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); if (e.key === 'Escape') { setV(value); e.currentTarget.blur() } }} />
+  const focused = useRef(false)
+  useEffect(() => { if (!focused.current) setV(value) }, [value])
+  const done = () => { focused.current = false; const t = v.trim(); t && t !== value ? onSave(t) : setV(value) }
+  return <input className="set-name" aria-label={label} value={v} onFocus={() => { focused.current = true }} onChange={e => setV(e.target.value)} onBlur={done} onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); if (e.key === 'Escape') { focused.current = false; setV(value); e.currentTarget.blur() } }} />
 }
 
 function IconBtn({ icon, label, onClick, disabled, danger }) {
@@ -36,7 +37,7 @@ function IconBtn({ icon, label, onClick, disabled, danger }) {
 const UP = <span className="arw up" aria-hidden="true" />, DOWN = <span className="arw" aria-hidden="true" />
 
 /* ---------- Kelola menu ---------- */
-function MenuTreeCard({ title, emptyText, menus, save, ask, go, canEdit, addPlaceholder, addLabel, divisions, showDivisions }) {
+function MenuTreeCard({ title, emptyText, menus, save, ask, go, canEdit, addPlaceholder, addLabel, divisions, users = [], showDivisions, onShareMenu }) {
   const [newMenu, setNewMenu] = useState('')
   const [drag, setDrag] = useState(null) // { kind: 'menu'|'page', id, menuId? }
   const [over, setOver] = useState(null) // { kind, id }
@@ -45,13 +46,18 @@ function MenuTreeCard({ title, emptyText, menus, save, ask, go, canEdit, addPlac
     e.preventDefault()
     const t = newMenu.trim()
     if (!t) return
-    save(ms => ms.push({ id: uid(), title: t, ...(showDivisions ? { divisions: [] } : {}), pages: [], blocks: [{ id: uid(), type: 'shortcuts', x: 0, y: 0, w: 24, h: 6, title: 'Sub menu' }] }))
+    save(ms => ms.push({ id: uid(), title: t, ...(showDivisions ? { divisions: [], users: [] } : {}), pages: [], blocks: [{ id: uid(), type: 'shortcuts', x: 0, y: 0, w: 24, h: 6, title: 'Sub menu' }] }))
     setNewMenu('')
   }
   const toggleDiv = (i, div) => save(ms => {
     const cur = Array.isArray(ms[i].divisions) ? ms[i].divisions : []
     ms[i].divisions = cur.includes(div) ? cur.filter(d => d !== div) : [...cur, div]
   })
+  const toggleUser = (i, uidStr) => save(ms => {
+    const cur = Array.isArray(ms[i].users) ? ms[i].users.map(String) : []
+    ms[i].users = cur.includes(uidStr) ? cur.filter(x => x !== uidStr) : [...cur, uidStr]
+  })
+  const nonAdmins = users.filter(u => !u.admin)
   return (
     <div className="set-card">
       {title && <h2 className="set-sec">{title}</h2>}
@@ -75,6 +81,7 @@ function MenuTreeCard({ title, emptyText, menus, save, ask, go, canEdit, addPlac
               <small className="muted mrow-meta">{(m.pages || []).length} sub menu</small>
               <span className="mrow-acts">
                 <button className="ghost xs" onClick={() => go(m.id)}>Buka</button>
+                {canEdit && onShareMenu && <button className="ghost xs" title="Pindahkan ke Ruang Bersama agar bisa dibagikan ke akun lain" onClick={() => ask(`Bagikan "${m.title}" ke Ruang Bersama?`, 'Menu ini akan dipindah ke Ruang Bersama supaya Anda bisa memilih divisi atau user yang boleh melihatnya.', () => onShareMenu(m.id))}>Bagikan</button>}
                 {canEdit && <>
                   <IconBtn icon={UP} label="Naikkan" disabled={i === 0} onClick={() => save(ms => swap(ms, i, i - 1))} />
                   <IconBtn icon={DOWN} label="Turunkan" disabled={i === menus.length - 1} onClick={() => save(ms => swap(ms, i, i + 1))} />
@@ -88,13 +95,29 @@ function MenuTreeCard({ title, emptyText, menus, save, ask, go, canEdit, addPlac
             </div>
             {showDivisions && (
               <div className="mdivs">
-                <small className="muted">Tampil untuk:</small>
-                {canEdit ? <>
-                  <button type="button" className={'divchip' + (!(m.divisions || []).length ? ' on' : '')} onClick={() => save(ms => { ms[i].divisions = [] })}>Semua divisi</button>
-                  {(divisions || []).map(div => (
-                    <button key={div} type="button" className={'divchip' + ((m.divisions || []).includes(div) ? ' on' : '')} onClick={() => toggleDiv(i, div)}>{div}</button>
-                  ))}
-                </> : <small className="muted">{(m.divisions || []).length ? m.divisions.join(', ') : 'Semua divisi'}</small>}
+                <span className="mdivs-lbl muted">Tampil untuk</span>
+                {canEdit ? (
+                  <div className="mdivs-groups">
+                    <div className="mdivs-row">
+                      <button type="button" className={'divchip' + (!(m.divisions || []).length && !(m.users || []).length ? ' on' : '')} onClick={() => save(ms => { ms[i].divisions = []; ms[i].users = [] })}>Semua akun</button>
+                      {(divisions || []).map(div => (
+                        <button key={div} type="button" className={'divchip' + ((m.divisions || []).includes(div) ? ' on' : '')} onClick={() => toggleDiv(i, div)}>{div}</button>
+                      ))}
+                    </div>
+                    {nonAdmins.length > 0 && (
+                      <div className="mdivs-row">
+                        <small className="mdivs-sub muted">Per akun:</small>
+                        {nonAdmins.map(u => (
+                          <button key={u.id} type="button" className={'divchip userchip' + ((m.users || []).map(String).includes(String(u.id)) ? ' on' : '')} title={`${u.name} (${u.division})`} onClick={() => toggleUser(i, String(u.id))}>{u.name}</button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                ) : <small className="muted">
+                  {!(m.divisions || []).length && !(m.users || []).length
+                    ? 'Semua akun'
+                    : [(m.divisions || []).length ? `Divisi: ${m.divisions.join(', ')}` : '', (m.users || []).length ? `${m.users.length} akun` : ''].filter(Boolean).join(' · ')}
+                </small>}
               </div>
             )}
             {(m.pages || []).length > 0 && <ol className="mtree sub">
@@ -142,23 +165,24 @@ function MenuTreeCard({ title, emptyText, menus, save, ask, go, canEdit, addPlac
   )
 }
 
-export function MenuManager({ menus, save, sharedMenus = [], saveShared, canEditShared, divisions = [], ask, go, canEdit, ownerName }) {
+export function MenuManager({ menus, save, sharedMenus = [], saveShared, canEditShared, divisions = [], users = [], onShareMenu, ask, go, canEdit, ownerName }) {
   return (
     <>
-      <Head title="Kelola menu" sub={canEdit ? 'Urutkan, ganti nama, pindahkan sub menu, atau atur menu ruang bersama.' : `Menu milik ${ownerName}. Hanya pemilik akun yang bisa mengubah.`} />
+      <Head title="Kelola menu" sub={canEdit ? 'Urutkan, ganti nama, pindahkan sub menu, atau pilih divisi & user yang boleh melihat menu Ruang Bersama.' : `Menu milik ${ownerName}. Hanya pemilik akun yang bisa mengubah.`} />
       <div className="set-stack">
         {(canEditShared || sharedMenus.length > 0) && (
           <MenuTreeCard
             title="Ruang Bersama (Drive & Halaman Tim)"
-            emptyText="Belum ada menu ruang bersama. Buat untuk membagikan folder Drive atau SOP ke divisi."
+            emptyText="Belum ada menu ruang bersama. Buat untuk membagikan folder Drive atau SOP ke divisi atau user tertentu."
             menus={sharedMenus}
             save={saveShared}
             ask={ask}
             go={go}
             canEdit={!!canEditShared}
-            addPlaceholder="Nama menu bersama, misal Drive Perusahaan"
+            addPlaceholder="Nama menu bersama, misal Menu A / Drive Tim"
             addLabel="Tambah menu bersama"
             divisions={divisions}
+            users={users}
             showDivisions
           />
         )}
@@ -170,6 +194,7 @@ export function MenuManager({ menus, save, sharedMenus = [], saveShared, canEdit
           ask={ask}
           go={go}
           canEdit={canEdit}
+          onShareMenu={canEdit && canEditShared ? onShareMenu : undefined}
           addPlaceholder="Nama menu baru, misal Keuangan"
           addLabel="Tambah menu"
         />
@@ -323,7 +348,7 @@ function SourceForm({ init, types, onClose, onSaved }) {
 }
 
 /* ---------- Pengguna & akses ---------- */
-export function UsersPage({ me, ask, onChanged, onDeleted }) {
+export function UsersPage({ me, ask, onChanged, onMenusChanged, onDeleted }) {
   const [st, reload] = useLoad(loadUsers)
   const [srcs] = useLoad(loadSources)
   const empty = { name: '', username: '', password: '', division: '' }
@@ -334,12 +359,21 @@ export function UsersPage({ me, ask, onChanged, onDeleted }) {
   }
   if (st.loading || srcs.loading) return <><Head title="Pengguna & akses" /><div className="set-card"><div className="skeleton" /></div></>
   if (st.error) return <><Head title="Pengguna & akses" /><p className="err">{st.error}</p></>
-  const { users, divisions, access, shared_menus: sharedMenus = [], user_menus: userMenus = {}, user_shared_menus: userSharedMenus = {}, user_hidden_menus: userHiddenMenus = {} } = st.data
+  const { users, divisions, access, shared_menus: sharedMenus = [], admin_menus: adminMenus = [], user_menus: userMenus = {}, user_shared_menus: userSharedMenus = {}, user_shared_submenus: userSharedSubmenus = {}, user_admin_menus: userAdminMenus = {}, user_admin_submenus: userAdminSubmenus = {}, user_hidden_menus: userHiddenMenus = {} } = st.data
   const sources = srcs.data?.sources || []
   const saveAccess = (divs, acc) => call(() => api('/access', { method: 'PUT', body: { divisions: divs, access: acc } }))
   const toggleAccess = (src, div) => { const cur = access[src] || []; saveAccess(divisions, { ...access, [src]: cur.includes(div) ? cur.filter(x => x !== div) : [...cur, div] }) }
   const setUser = (id, patch) => call(() => api(`/users/${id}`, { method: 'PUT', body: patch }), id === me.id)
-  const divisionSharedIds = div => sharedMenus.filter(m => !(m.divisions || []).length || m.divisions.includes(div)).map(m => m.id)
+  const nonAdmins = users.filter(u => !u.admin)
+  const defaultSharedIds = u => sharedMenus.filter(m => (!(m.divisions || []).length && !(m.users || []).length) || (m.divisions || []).includes(u.division) || (m.users || []).map(String).includes(String(u.id))).map(m => m.id)
+  const saveMenuAccess = async (menuId, nextDivs, nextUsers) => {
+    setErr(''); setBusy(true)
+    try {
+      await api(`/shared-spaces/${encodeURIComponent(menuId)}/access`, { method: 'PUT', body: { divisions: nextDivs, users: nextUsers } })
+      await reload()
+      onMenusChanged?.()
+    } catch (e) { setErr(e.message) } finally { setBusy(false) }
+  }
   const add = e => {
     e.preventDefault()
     const v = { name: f.name.trim(), username: f.username.trim().toLowerCase(), password: f.password, division: f.division }
@@ -360,9 +394,14 @@ export function UsersPage({ me, ask, onChanged, onDeleted }) {
             const self = u.id === me.id
             const sees = u.admin ? ['Semua'] : sources.filter(s => access[s.id]?.includes(u.division)).map(s => s.name)
             const hasCustomShared = Array.isArray(userSharedMenus[u.id])
-            const visibleSharedCount = hasCustomShared
-              ? sharedMenus.filter(m => userSharedMenus[u.id].includes(m.id)).length
-              : divisionSharedIds(u.division).length
+            const visibleSharedIds = hasCustomShared
+              ? sharedMenus.filter(m => userSharedMenus[u.id].includes(m.id)).map(m => m.id)
+              : defaultSharedIds(u)
+            const visibleSharedCount = visibleSharedIds.length
+            const subMap = userSharedSubmenus[u.id] || {}
+            const subRestrictedCount = visibleSharedIds.filter(mid => Array.isArray(subMap[mid])).length
+            const adminAllowedIds = (userAdminMenus[u.id] || []).filter(id => adminMenus.some(m => m.id === id))
+            const adminSubRestrictedCount = adminAllowedIds.filter(mid => Array.isArray((userAdminSubmenus[u.id] || {})[mid])).length
             const hiddenPersonalCount = (userMenus[u.id] || []).filter(m => (userHiddenMenus[u.id] || []).includes(m.id)).length
             return (
               <tr key={u.id}>
@@ -376,10 +415,12 @@ export function UsersPage({ me, ask, onChanged, onDeleted }) {
                 <td>
                   <div className="tags">
                     {sees.length ? sees.map(s => <span key={s} className="tag">{s}</span>) : <span className="muted">Tidak ada data</span>}
-                    {!u.admin && (sharedMenus.length > 0 || hiddenPersonalCount > 0) && (
-                      <span className={'tag ' + (hasCustomShared || hiddenPersonalCount > 0 ? 'tag-custom' : 'tag-muted')}>
-                        {hasCustomShared ? `Menu bersama: ${visibleSharedCount}/${sharedMenus.length}` : `Menu bersama: ${visibleSharedCount} (divisi)`}
-                        {hiddenPersonalCount > 0 ? `, ${hiddenPersonalCount} pribadi disembunyikan` : ''}
+                    {!u.admin && (sharedMenus.length > 0 || adminAllowedIds.length > 0 || hiddenPersonalCount > 0) && (
+                      <span className={'tag ' + (hasCustomShared || subRestrictedCount > 0 || adminAllowedIds.length > 0 || hiddenPersonalCount > 0 ? 'tag-custom' : 'tag-muted')}>
+                        {sharedMenus.length > 0 && (hasCustomShared ? `Ruang bersama: ${visibleSharedCount}/${sharedMenus.length}` : `Ruang bersama: ${visibleSharedCount} (divisi)`)}
+                        {subRestrictedCount > 0 ? ` (${subRestrictedCount} pilih sub)` : ''}
+                        {adminAllowedIds.length > 0 ? `${sharedMenus.length > 0 ? ' · ' : ''}Portal admin: ${adminAllowedIds.length}${adminSubRestrictedCount > 0 ? ` (${adminSubRestrictedCount} pilih sub)` : ''}` : ''}
+                        {hiddenPersonalCount > 0 ? ` · ${hiddenPersonalCount} pribadi disembunyikan` : ''}
                       </span>
                     )}
                   </div>
@@ -390,11 +431,11 @@ export function UsersPage({ me, ask, onChanged, onDeleted }) {
                         <input autoFocus type="password" autoComplete="new-password" placeholder="Min. 6 karakter" value={pw.v} onChange={e => setPw({ id: u.id, v: e.target.value })} onKeyDown={e => e.key === 'Escape' && setPw(null)} />
                         <button className="xs" disabled={pw.v.length < 6}>Simpan</button><button type="button" className="ghost xs" onClick={() => setPw(null)}>Batal</button>
                       </form>
-                    : <>
+                    : <div className="acts-row">
                       {!u.admin && <button className="ghost xs" onClick={() => setMenuUser(u)}>Atur menu</button>}
                       <button className="ghost xs" onClick={() => setPw({ id: u.id, v: '' })}>Ganti password</button>
                       <button className="ghost xs danger" disabled={self} title={self ? 'Tidak bisa menghapus akun sendiri' : ''} onClick={() => ask(`Hapus akun ${u.name}?`, 'Akun dan seluruh menu portal miliknya ikut terhapus.', () => call(async () => { await api(`/users/${u.id}`, { method: 'DELETE' }); onDeleted(u.id) }))}>Hapus</button>
-                    </>}
+                    </div>}
                 </td>
               </tr>
             )
@@ -407,6 +448,61 @@ export function UsersPage({ me, ask, onChanged, onDeleted }) {
           <select value={f.division} onChange={e => setF({ ...f, division: e.target.value })} aria-label="Divisi"><option value="">Divisi</option>{divisions.map(v => <option key={v}>{v}</option>)}</select>
           <button disabled={busy}>Tambah pengguna</button>
         </form>
+      </section>
+
+      <section className="set-card" aria-busy={busy}>
+        <h2 className="set-h">Akses menu Ruang Bersama <small className="muted">{sharedMenus.length} menu</small></h2>
+        <p className="muted set-sub">Pilih user atau divisi mana saja yang boleh melihat setiap menu Ruang Bersama yang sudah dibuat.</p>
+        {sharedMenus.length === 0 ? (
+          <p className="muted set-note">Belum ada menu Ruang Bersama. Buat di <b>Kelola menu</b> atau tombol <b>+ Menu bersama</b> di sidebar.</p>
+        ) : (
+          <div className="menu-perm-list">
+            {sharedMenus.map(m => {
+              const mDivs = m.divisions || []
+              const mUsers = (m.users || []).map(String)
+              const allUsers = !mDivs.length && !mUsers.length
+              return (
+                <div key={m.id} className="menu-perm-row">
+                  <div className="menu-perm-head">
+                    <div>
+                      <b>{m.title}</b>
+                      <small className="muted"> · {m.pages_count} sub menu</small>
+                    </div>
+                    <span className={'chip ' + (allUsers ? 'ok' : 'warn')}>
+                      {allUsers ? 'Semua akun' : [mDivs.length ? `Divisi: ${mDivs.join(', ')}` : '', mUsers.length ? `${mUsers.length} user dipilih` : ''].filter(Boolean).join(' · ')}
+                    </span>
+                  </div>
+                  <div className="mdivs-groups">
+                    <div className="mdivs-row">
+                      <button type="button" disabled={busy} className={'divchip' + (allUsers ? ' on' : '')} onClick={() => saveMenuAccess(m.id, [], [])}>Semua akun</button>
+                      {divisions.map(div => (
+                        <button key={div} type="button" disabled={busy} className={'divchip' + (mDivs.includes(div) ? ' on' : '')}
+                          onClick={() => saveMenuAccess(m.id, mDivs.includes(div) ? mDivs.filter(x => x !== div) : [...mDivs, div], mUsers)}>
+                          {div}
+                        </button>
+                      ))}
+                    </div>
+                    {nonAdmins.length > 0 && (
+                      <div className="mdivs-row">
+                        <small className="mdivs-sub muted">Per akun:</small>
+                        {nonAdmins.map(u => {
+                          const uidStr = String(u.id)
+                          const on = mUsers.includes(uidStr)
+                          return (
+                            <button key={u.id} type="button" disabled={busy} className={'divchip userchip' + (on ? ' on' : '')} title={`${u.name} (${u.division})`}
+                              onClick={() => saveMenuAccess(m.id, mDivs, on ? mUsers.filter(x => x !== uidStr) : [...mUsers, uidStr])}>
+                              {u.name}
+                            </button>
+                          )
+                        })}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+        )}
       </section>
 
       <section className="set-card">
@@ -432,38 +528,59 @@ export function UsersPage({ me, ask, onChanged, onDeleted }) {
         <UserMenuDialog
           user={menuUser}
           sharedMenus={sharedMenus}
+          adminMenus={adminMenus}
           personalMenus={userMenus[menuUser.id] || []}
           initialCustomShared={userSharedMenus[menuUser.id]}
+          initialSharedSubmenus={userSharedSubmenus[menuUser.id] || {}}
+          initialAdminMenus={userAdminMenus[menuUser.id] || []}
+          initialAdminSubmenus={userAdminSubmenus[menuUser.id] || {}}
           initialHiddenPersonal={userHiddenMenus[menuUser.id] || []}
-          divisionSharedIds={divisionSharedIds(menuUser.division)}
+          divisionSharedIds={defaultSharedIds(menuUser)}
           onClose={() => setMenuUser(null)}
-          onSaved={() => { setMenuUser(null); reload() }}
+          onSaved={() => { setMenuUser(null); reload(); onMenusChanged?.() }}
         />
       )}
     </>
   )
 }
 
-function UserMenuDialog({ user, sharedMenus, personalMenus, initialCustomShared, initialHiddenPersonal, divisionSharedIds, onClose, onSaved }) {
+function UserMenuDialog({ user, sharedMenus, adminMenus, personalMenus, initialCustomShared, initialSharedSubmenus, initialAdminMenus, initialAdminSubmenus, initialHiddenPersonal, divisionSharedIds, onClose, onSaved }) {
   const [sharedMode, setSharedMode] = useState(Array.isArray(initialCustomShared) ? 'custom' : 'division')
   const [sharedIds, setSharedIds] = useState(() => (Array.isArray(initialCustomShared) ? initialCustomShared : divisionSharedIds))
+  const [subMap, setSubMap] = useState(() => ({ ...initialSharedSubmenus }))
+  const [adminIds, setAdminIds] = useState(() => initialAdminMenus)
+  const [adminSubMap, setAdminSubMap] = useState(() => ({ ...initialAdminSubmenus }))
   const [hiddenIds, setHiddenIds] = useState(() => initialHiddenPersonal)
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
   useEffect(() => { const k = e => e.key === 'Escape' && onClose(); addEventListener('keydown', k); return () => removeEventListener('keydown', k) }, [onClose])
 
-  const toggleShared = id => setSharedIds(cur => cur.includes(id) ? cur.filter(x => x !== id) : [...cur, id])
-  const togglePersonal = id => setHiddenIds(cur => cur.includes(id) ? cur.filter(x => x !== id) : [...cur, id])
+  const toggleId = (setter, id) => setter(cur => cur.includes(id) ? cur.filter(x => x !== id) : [...cur, id])
+  const setAllSub = (setter, mid) => setter(cur => { const next = { ...cur }; delete next[mid]; return next })
+  const setPickSub = (setter, m) => setter(cur => (Object.prototype.hasOwnProperty.call(cur, m.id) ? cur : { ...cur, [m.id]: (m.pages || []).map(p => p.id) }))
+  const toggleSub = (setter, mid, pid) => setter(cur => {
+    const list = cur[mid] || []
+    return { ...cur, [mid]: list.includes(pid) ? list.filter(x => x !== pid) : [...list, pid] }
+  })
+  const pickSubsFor = (ids, map) => {
+    const out = {}
+    for (const mid of ids) if (Object.prototype.hasOwnProperty.call(map, mid)) out[mid] = map[mid]
+    return out
+  }
 
   const submit = async e => {
     e.preventDefault()
     setErr(''); setBusy(true)
+    const activeShared = sharedMode === 'custom' ? sharedIds : divisionSharedIds
     try {
       await api(`/users/${user.id}/menus`, {
         method: 'PUT',
         body: {
           shared_mode: sharedMode,
           shared_menu_ids: sharedMode === 'custom' ? sharedIds : [],
+          shared_submenus: pickSubsFor(activeShared, subMap),
+          admin_menu_ids: adminIds,
+          admin_submenus: pickSubsFor(adminIds, adminSubMap),
           hidden_menu_ids: hiddenIds,
         },
       })
@@ -475,80 +592,158 @@ function UserMenuDialog({ user, sharedMenus, personalMenus, initialCustomShared,
     }
   }
 
-  return (
-    <div className="backdrop" onClick={onClose}>
-      <form className="picker srcform" role="dialog" aria-modal="true" aria-labelledby="um-t" onClick={e => e.stopPropagation()} onSubmit={submit}>
-        <div className="picker-head">
-          <h2 id="um-t">Atur menu untuk {user.name}</h2>
-          <button type="button" className="ghost xs" onClick={onClose}>Tutup</button>
-        </div>
-        <p className="muted set-sub">Pilih menu Ruang Bersama dan menu pribadi yang boleh dilihat akun <code>{user.username}</code> ({user.division}).</p>
-
-        <div className="menu-access-sec">
-          <div className="menu-access-head">
-            <b>Menu Ruang Bersama</b>
-            <span className="seg">
-              <button type="button" className={sharedMode === 'division' ? 'on' : ''} onClick={() => setSharedMode('division')}>Ikuti divisi</button>
-              <button type="button" className={sharedMode === 'custom' ? 'on' : ''} onClick={() => setSharedMode('custom')}>Custom akun</button>
-            </span>
-          </div>
-          {sharedMenus.length === 0 ? (
-            <p className="muted set-note">Belum ada menu Ruang Bersama. Buat di Pengaturan &gt; Kelola menu.</p>
-          ) : sharedMode === 'division' ? (
-            <div className="menu-access-list">
-              {sharedMenus.map(m => {
-                const allowed = divisionSharedIds.includes(m.id)
-                return (
-                  <div key={m.id} className={'menu-access-row' + (allowed ? '' : ' off')}>
-                    <span><b>{m.title}</b><small className="muted">{(m.divisions || []).length ? `Divisi: ${m.divisions.join(', ')}` : 'Semua divisi'} · {m.pages_count} sub menu</small></span>
-                    <span className={'chip ' + (allowed ? 'ok' : 'warn')}>{allowed ? 'Tampil' : 'Tidak tampil'}</span>
-                  </div>
-                )
-              })}
-            </div>
+  const renderMenuItem = (m, allowed, interactive, { onToggle, curSubMap, setSubMap: setMap, subtitle }) => {
+    const pages = m.pages || []
+    const isCustomSub = Object.prototype.hasOwnProperty.call(curSubMap, m.id)
+    const chosenSubs = curSubMap[m.id] || []
+    return (
+      <div key={m.id} className={'menu-access-group' + (allowed ? '' : ' off')}>
+        <div className="menu-access-row">
+          <span>
+            <b>{m.title}</b>
+            <small className="muted">
+              {subtitle} · {pages.length} sub menu
+              {allowed && isCustomSub ? ` · ${chosenSubs.length}/${pages.length} dipilih` : ''}
+            </small>
+          </span>
+          {interactive ? (
+            <label className="switch">
+              <input type="checkbox" checked={allowed} onChange={() => onToggle(m.id)} />
+              <i aria-hidden="true" />
+              <span className="sr">{m.title}</span>
+            </label>
           ) : (
-            <>
-              <div className="menu-access-actions">
-                <button type="button" className="link" onClick={() => setSharedIds(sharedMenus.map(m => m.id))}>Pilih semua</button>
-                <button type="button" className="link" onClick={() => setSharedIds([])}>Kosongkan</button>
-              </div>
-              <div className="menu-access-list">
-                {sharedMenus.map(m => (
-                  <label key={m.id} className="menu-access-row checkrow">
-                    <span><b>{m.title}</b><small className="muted">{(m.divisions || []).length ? `Default divisi: ${m.divisions.join(', ')}` : 'Default semua divisi'} · {m.pages_count} sub menu</small></span>
-                    <span className="switch"><input type="checkbox" checked={sharedIds.includes(m.id)} onChange={() => toggleShared(m.id)} /><i aria-hidden="true" /></span>
+            <span className={'chip ' + (allowed ? 'ok' : 'warn')}>{allowed ? 'Tampil' : 'Tidak tampil'}</span>
+          )}
+        </div>
+        {allowed && pages.length > 0 && (
+          <div className="submenu-access">
+            <div className="submenu-access-top">
+              <small className="muted">Sub menu:</small>
+              <span className="seg">
+                <button type="button" className={!isCustomSub ? 'on' : ''} onClick={() => setAllSub(setMap, m.id)}>Semua sub menu</button>
+                <button type="button" className={isCustomSub ? 'on' : ''} onClick={() => setPickSub(setMap, m)}>Pilih sub menu</button>
+              </span>
+            </div>
+            {isCustomSub && (
+              <div className="submenu-checks">
+                {pages.map(p => (
+                  <label key={p.id} className="check subcheck">
+                    <input type="checkbox" checked={chosenSubs.includes(p.id)} onChange={() => toggleSub(setMap, m.id, p.id)} />
+                    <span>{p.title}</span>
                   </label>
                 ))}
               </div>
-            </>
-          )}
-        </div>
-
-        <div className="menu-access-sec">
-          <div className="menu-access-head">
-            <b>Menu Pribadi akun ini</b>
+            )}
           </div>
-          {personalMenus.length === 0 ? (
-            <p className="muted set-note">Akun ini belum memiliki menu pribadi.</p>
-          ) : (
-            <div className="menu-access-list">
-              {personalMenus.map(m => {
-                const visible = !hiddenIds.includes(m.id)
-                return (
-                  <label key={m.id} className="menu-access-row checkrow">
-                    <span><b>{m.title}</b><small className="muted">{m.pages_count} sub menu</small></span>
-                    <span className="switch"><input type="checkbox" checked={visible} onChange={() => togglePersonal(m.id)} /><i aria-hidden="true" /></span>
-                  </label>
-                )
-              })}
-            </div>
-          )}
+        )}
+      </div>
+    )
+  }
+
+  return (
+    <div className="backdrop" onClick={onClose}>
+      <form className="picker um-modal" role="dialog" aria-modal="true" aria-labelledby="um-t" onClick={e => e.stopPropagation()} onSubmit={submit}>
+        <div className="um-head">
+          <div className="picker-head">
+            <h2 id="um-t">Atur menu untuk {user.name}</h2>
+            <button type="button" className="ghost xs" onClick={onClose}>Tutup</button>
+          </div>
+          <p className="muted set-sub">Pilih menu dan sub menu yang boleh dilihat akun <code>{user.username}</code> ({user.division}).</p>
         </div>
 
-        {err && <p className="err">{err}</p>}
-        <div className="dialog-acts">
-          <button type="button" className="ghost" onClick={onClose}>Batal</button>
-          <button disabled={busy}>{busy ? 'Menyimpan...' : 'Simpan akses menu'}</button>
+        <div className="um-body">
+          <section className="menu-access-sec">
+            <div className="menu-access-head">
+              <b>Menu dari Portal Saya (Admin)</b>
+              {adminMenus.length > 0 && (
+                <div className="menu-access-actions">
+                  <button type="button" className="link" onClick={() => setAdminIds(adminMenus.map(m => m.id))}>Pilih semua</button>
+                  <button type="button" className="link" onClick={() => setAdminIds([])}>Kosongkan</button>
+                </div>
+              )}
+            </div>
+            {adminMenus.length === 0 ? (
+              <p className="muted set-note">Admin belum memiliki menu di Portal Saya.</p>
+            ) : (
+              <div className="menu-access-list">
+                {adminMenus.map(m => renderMenuItem(m, adminIds.includes(m.id), true, {
+                  onToggle: id => toggleId(setAdminIds, id),
+                  curSubMap: adminSubMap,
+                  setSubMap: setAdminSubMap,
+                  subtitle: `Portal ${m.owner_name}`,
+                }))}
+              </div>
+            )}
+          </section>
+
+          <section className="menu-access-sec">
+            <div className="menu-access-head">
+              <b>Menu Ruang Bersama</b>
+              <div className="menu-access-head-r">
+                {sharedMode === 'custom' && sharedMenus.length > 0 && (
+                  <div className="menu-access-actions">
+                    <button type="button" className="link" onClick={() => setSharedIds(sharedMenus.map(m => m.id))}>Pilih semua</button>
+                    <button type="button" className="link" onClick={() => setSharedIds([])}>Kosongkan</button>
+                  </div>
+                )}
+                <span className="seg">
+                  <button type="button" className={sharedMode === 'division' ? 'on' : ''} onClick={() => setSharedMode('division')}>Ikuti divisi</button>
+                  <button type="button" className={sharedMode === 'custom' ? 'on' : ''} onClick={() => setSharedMode('custom')}>Custom akun</button>
+                </span>
+              </div>
+            </div>
+            {sharedMenus.length === 0 ? (
+              <p className="muted set-note">Belum ada menu Ruang Bersama. Buat di Pengaturan &gt; Kelola menu.</p>
+            ) : sharedMode === 'division' ? (
+              <div className="menu-access-list">
+                {sharedMenus.map(m => renderMenuItem(m, divisionSharedIds.includes(m.id), false, {
+                  onToggle: () => {},
+                  curSubMap: subMap,
+                  setSubMap,
+                  subtitle: (m.divisions || []).length ? `Divisi: ${m.divisions.join(', ')}` : 'Semua divisi',
+                }))}
+              </div>
+            ) : (
+              <div className="menu-access-list">
+                {sharedMenus.map(m => renderMenuItem(m, sharedIds.includes(m.id), true, {
+                  onToggle: id => toggleId(setSharedIds, id),
+                  curSubMap: subMap,
+                  setSubMap,
+                  subtitle: (m.divisions || []).length ? `Divisi: ${m.divisions.join(', ')}` : 'Semua divisi',
+                }))}
+              </div>
+            )}
+          </section>
+
+          <section className="menu-access-sec">
+            <div className="menu-access-head">
+              <b>Menu Pribadi akun ini</b>
+            </div>
+            {personalMenus.length === 0 ? (
+              <p className="muted set-note">Akun ini belum memiliki menu pribadi.</p>
+            ) : (
+              <div className="menu-access-list">
+                {personalMenus.map(m => {
+                  const visible = !hiddenIds.includes(m.id)
+                  return (
+                    <label key={m.id} className="menu-access-row checkrow">
+                      <span><b>{m.title}</b><small className="muted">{m.pages_count} sub menu</small></span>
+                      <span className="switch"><input type="checkbox" checked={visible} onChange={() => toggleId(setHiddenIds, m.id)} /><i aria-hidden="true" /></span>
+                    </label>
+                  )
+                })}
+              </div>
+            )}
+          </section>
+        </div>
+
+        <div className="um-foot">
+          {err && <p className="err">{err}</p>}
+          <div className="dialog-acts">
+            <button type="button" className="ghost" onClick={onClose}>Batal</button>
+            <button disabled={busy}>{busy ? 'Menyimpan...' : 'Simpan akses menu'}</button>
+          </div>
         </div>
       </form>
     </div>
