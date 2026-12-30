@@ -112,7 +112,7 @@ export default function PrintReport({ page, menu, subs = [], isMenuView, isShare
       const source = sources.find(s => s.id === srcId)
       const per = source && PERIODS[srcId] ? b.periode || 'semua' : undefined
       const payload = payloads[srcId + (per ? '?' + per : '')]
-      const m = source && payload && !payload.error ? evalMetric(b.metric, source, payload) : null
+      const m = source && payload && !payload.error ? evalMetric(b.metric, source, payload, b) : null
       if (m && (m.kind === 'list' || m.kind === 'bars')) {
         flushSummary()
         sections.push({ kind: 'data-table', block: b, source, per, payload, metric: m })

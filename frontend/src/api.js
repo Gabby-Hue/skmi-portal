@@ -49,5 +49,12 @@ export function peekSourceData(id, periode) {
   if (!id) return null
   return resolvedCache.get(id + (periode ? '?' + periode : '')) || null
 }
+export function primeSourceData(id, payload, periode) {
+  if (!id || !payload) return
+  const key = id + (periode ? '?' + periode : '')
+  resolvedCache.set(key, payload)
+  cache.set(key, { p: Promise.resolve(payload), at: Date.now() })
+}
 export const clearSourceCache = () => { cache.clear(); resolvedCache.clear() }
 export const resolveLink = url => api('/links/resolve', { method: 'POST', body: { url } })
+export const updateSourceCell = (id, body) => api(`/sources/${encodeURIComponent(id)}/cell`, { method: 'POST', body })

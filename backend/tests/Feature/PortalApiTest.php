@@ -488,4 +488,135 @@ class PortalApiTest extends TestCase
         $this->assertContains('adm-a', array_column($adminMenusList, 'id'));
         $this->assertNotContains($visibleId, array_column($adminMenusList, 'id'));
     }
+
+    public function test_google_oauth_per_akun_sumber_pribadi_privat_header_row_dan_edit_sel(): void
+    {
+        Cache::flush();
+        $adm = $this->loginAs('admin', 'admin');
+        $finToken = $this->loginAs('finance', 'finance');
+        $hrdToken = $this->loginAs('hrd', 'hrd');
+
+        // Admin mengatur Google OAuth client; secret tersimpan terenkripsi
+        $this->putJson('/api/google/config', [
+            'client_id' => 'cid-test-123.apps.googleusercontent.com',
+            'client_secret' => 'secret-oauth-999',
+        ], $this->auth($adm))->assertOk()->assertJsonPath('oauth_ready', true)->assertJsonPath('has_client_secret', true);
+
+        $rawCfg = \Illuminate\Support\Facades\DB::table('portal_settings')->where('key', 'google_config')->value('value');
+        $this->assertStringNotContainsString('secret-oauth-999', $rawCfg);
+
+        // Finance menghubungkan akun Google pribadinya
+        $connect = $this->postJson('/api/google/connect', [], $this->auth($finToken))->assertOk();
+        parse_str((string) parse_url($connect->json('auth_url'), PHP_URL_QUERY), $q);
+        $this->assertSame('cid-test-123.apps.googleusercontent.com', $q['client_id']);
+
+        Http::fake([
+            'https://oauth2.googleapis.com/token' => Http::sequence()
+                ->push(['access_token' => 'atk-fin-1', 'refresh_token' => 'rtk-fin-secret', 'expires_in' => 3600], 200)
+                ->push(['access_token' => 'atk-fin-2', 'expires_in' => 3600], 200),
+            'https://www.googleapis.com/oauth2/v2/userinfo' => Http::response(['email' => 'budi@skmi.co.id'], 200),
+            'https://sheets.googleapis.com/v4/spreadsheets/sheet123?*' => Http::response([
+                'properties' => ['title' => 'Rekap Finance'],
+                'sheets' => [
+                    ['properties' => ['sheetId' => 0, 'title' => 'Ringkasan']],
+                    ['properties' => ['sheetId' => 55, 'title' => 'Penjualan']],
+                ],
+            ], 200),
+            'https://sheets.googleapis.com/v4/spreadsheets/sheet123/values/*' => function ($req) {
+                if ($req->method() === 'PUT') {
+                    return Http::response(['updatedCells' => 1], 200);
+                }
+
+                return Http::response([
+                    'values' => [
+                        ['LAPORAN PENJUALAN'],
+                        [],
+                        ['Customer', 'Nilai', 'Status'],
+                        ['PT Maju', 'Rp 1.500.000', 'Pending'],
+                        ['CV Sukses', 'Rp 2.000.000', 'Lunas'],
+                    ],
+                ], 200);
+            },
+        ]);
+
+        $cb = $this->get('/api/google/callback?state='.urlencode($q['state']).'&code=auth-code-1');
+        $cb->assertStatus(200);
+        $this->assertStringContainsString('budi@skmi.co.id', $cb->getContent());
+
+        $rawAcc = \Illuminate\Support\Facades\DB::table('portal_settings')->where('key', 'google_accounts')->value('value');
+        $this->assertStringNotContainsString('rtk-fin-secret', $rawAcc);
+
+        $this->getJson('/api/google/status', $this->auth($finToken))
+            ->assertOk()
+            ->assertJsonPath('connected', true)
+            ->assertJsonPath('email', 'budi@skmi.co.id');
+        $this->getJson('/api/google/status', $this->auth($hrdToken))
+            ->assertOk()
+            ->assertJsonPath('connected', false);
+
+        // Finance menambah sumber Google Sheet privat miliknya sendiri (header di baris 3, tab Penjualan, boleh edit)
+        $created = $this->postJson('/api/my-sources', [
+            'name' => 'Sheet Pribadi Budi',
+            'type' => 'google_sheet',
+            'url' => 'https://docs.google.com/spreadsheets/d/sheet123/edit#gid=55',
+            'auth_mode' => 'oauth',
+            'sheet_name' => 'Penjualan',
+            'header_row' => 3,
+            'allow_edit' => true,
+        ], $this->auth($finToken))->assertStatus(201);
+        $srcId = $created->json('source.id');
+
+        // Terisolasi: tidak muncul di /api/sources admin, /api/meta HRD, atau /api/my-sources HRD
+        $admSources = $this->getJson('/api/sources', $this->auth($adm))->assertOk()->json('sources');
+        $this->assertNotContains($srcId, array_column($admSources, 'id'));
+        $hrdMeta = $this->getJson('/api/meta', $this->auth($hrdToken))->assertOk()->json('sources');
+        $this->assertNotContains($srcId, array_column($hrdMeta, 'id'));
+        $this->getJson('/api/sources/'.$srcId.'/data', $this->auth($hrdToken))->assertStatus(403);
+        $this->getJson('/api/sources/'.$srcId.'/data', $this->auth($adm))->assertStatus(403);
+
+        // Finance membaca datanya: header baris 3, row_numbers [4, 5], tabs terbaca
+        $this->getJson('/api/sources/'.$srcId.'/data', $this->auth($finToken))
+            ->assertOk()
+            ->assertJsonPath('active_tab', 'Penjualan')
+            ->assertJsonPath('columns.0', 'Customer')
+            ->assertJsonPath('rows.0.Customer', 'PT Maju')
+            ->assertJsonPath('rows.0.Status', 'Pending')
+            ->assertJsonPath('row_numbers.0', 4)
+            ->assertJsonPath('row_numbers.1', 5);
+
+        // Edit sel balik ke Google Sheets (baris 4, kolom Status -> Lunas => C4)
+        $this->postJson('/api/sources/'.$srcId.'/cell', [
+            'row_number' => 4,
+            'column' => 'Status',
+            'value' => 'Lunas',
+        ], $this->auth($finToken))->assertOk();
+
+        Http::assertSent(fn ($req) => $req->method() === 'PUT'
+            && str_contains($req->url(), '/values/'.rawurlencode("'Penjualan'!C4"))
+            && ($req->data()['values'][0][0] ?? null) === 'Lunas');
+
+        // Putuskan koneksi Google akun Finance
+        $this->deleteJson('/api/google/disconnect', [], $this->auth($finToken))
+            ->assertOk()
+            ->assertJsonPath('connected', false);
+    }
+
+    public function test_sumber_pribadi_csv_inline_dengan_header_row(): void
+    {
+        $hrdToken = $this->loginAs('hrd', 'hrd');
+        $created = $this->postJson('/api/my-sources', [
+            'name' => 'Rekap Lembur Pribadi',
+            'type' => 'csv_inline',
+            'header_row' => 2,
+            'csv_text' => "REKAP LEMBUR DESEMBER\nNama\tJam\tUang Makan\nRina\t4\tRp 120.000\nDika\t2\tRp 60.000",
+        ], $this->auth($hrdToken))->assertStatus(201);
+
+        $id = $created->json('source.id');
+        $this->getJson('/api/sources/'.$id.'/data', $this->auth($hrdToken))
+            ->assertOk()
+            ->assertJsonPath('columns.0', 'Nama')
+            ->assertJsonPath('columns.2', 'Uang Makan')
+            ->assertJsonPath('rows.0.Nama', 'Rina')
+            ->assertJsonPath('rows.1.Uang Makan', 'Rp 60.000');
+    }
 }

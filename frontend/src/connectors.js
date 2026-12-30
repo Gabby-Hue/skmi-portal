@@ -76,9 +76,89 @@ const BUILTIN = {
 export const rupiah = n => (n < 0 ? '-Rp ' : 'Rp ') + (Math.abs(n) >= 1e9 ? (Math.abs(n) / 1e9).toLocaleString('id-ID', { maximumFractionDigits: 2 }) + ' M' : Math.round(Math.abs(n)).toLocaleString('id-ID'))
 
 
-const isNum = v => v !== '' && v !== null && v !== undefined && typeof v !== 'boolean' && !Number.isNaN(Number(v))
+/**
+ * Parse angka dari sel tabel secara aman: mendukung angka biasa, Rupiah (Rp 1.500.000),
+ * persen (75%), dan pemisah ribuan Indonesia (1.250,50) tanpa menganggap tanggal/kode sebagai angka.
+ */
+export function parseNumeric(v) {
+  if (typeof v === 'number') return Number.isFinite(v) ? v : null
+  if (v === '' || v === null || v === undefined || typeof v === 'boolean') return null
+  let s = String(v).trim()
+  if (!s) return null
+  if (/^\d{4}[-/]\d{1,2}[-/]\d{1,2}/.test(s) || /^\d{1,2}[-/]\d{1,2}[-/]\d{2,4}$/.test(s)) return null
+  s = s.replace(/\s+/g, '')
+  const neg = s.startsWith('-') || s.startsWith('(') && s.endsWith(')')
+  s = s.replace(/^[-+(]+|[)%]+$/g, '').replace(/^rp/i, '').replace(/rp$/i, '')
+  if (!s || !/^\d[\d.,]*$/.test(s)) return null
+  // Pola ribuan Indonesia: titik tiap 3 digit (1.500.000 atau 1.500.000,25)
+  if (/^\d{1,3}(\.\d{3})+(,\d+)?$/.test(s)) {
+    s = s.replace(/\./g, '').replace(',', '.')
+  } else if (/^\d{1,3}(,\d{3})+(\.\d+)?$/.test(s)) {
+    s = s.replace(/,/g, '')
+  } else if (/^\d+,\d{1,4}$/.test(s)) {
+    s = s.replace(',', '.')
+  } else if ((s.match(/\./g) || []).length > 1) {
+    return null
+  }
+  const n = Number(s)
+  if (!Number.isFinite(n)) return null
+  return neg ? -n : n
+}
+
+const isNum = v => parseNumeric(v) !== null
+const toNum = v => parseNumeric(v) ?? 0
 const fmt = n => (Math.abs(n) >= 1e6 ? rupiah(n) : Number(n).toLocaleString('id-ID', { maximumFractionDigits: 2 }))
 const formatCell = v => (v === null || v === undefined || v === '' ? '-' : typeof v === 'number' ? fmt(v) : String(v))
+
+/** Saring dan pilih kolom/baris tabel sesuai pengaturan blok Data aplikasi. */
+export function filterAndSliceRows(payload, block) {
+  const allCols = payload?.columns || []
+  const allRows = payload?.rows || []
+  const allNums = payload?.row_numbers || []
+
+  const chosen = Array.isArray(block?.cols) && block.cols.length
+    ? block.cols.filter(c => allCols.includes(c))
+    : allCols
+  const cols = chosen.length ? chosen : allCols
+
+  const fCol = block?.filter_col && allCols.includes(block.filter_col) ? block.filter_col : ''
+  const fOp = block?.filter_op || 'contains'
+  const fVal = String(block?.filter_val ?? '').trim()
+  const fLow = fVal.toLowerCase()
+
+  const filtered = []
+  allRows.forEach((row, idx) => {
+    if (fCol) {
+      const raw = String(row?.[fCol] ?? '').trim()
+      const low = raw.toLowerCase()
+      if (fOp === 'not_empty' && !raw) return
+      if (fOp === 'contains' && fLow && !low.includes(fLow)) return
+      if (fOp === 'equals' && low !== fLow) return
+      if (fOp === 'not_equals' && low === fLow) return
+      if (fOp === 'gt') {
+        const a = parseNumeric(raw), b = parseNumeric(fVal)
+        if (a === null || b === null || !(a > b)) return
+      }
+      if (fOp === 'lt') {
+        const a = parseNumeric(raw), b = parseNumeric(fVal)
+        if (a === null || b === null || !(a < b)) return
+      }
+    }
+    filtered.push({ row, rowNumber: allNums[idx] ?? null })
+  })
+
+  const start = Math.max(0, (Number(block?.row_start) || 1) - 1)
+  const limit = Math.max(1, Math.min(500, Number(block?.row_limit) || 50))
+  const sliced = filtered.slice(start, start + limit)
+
+  return {
+    cols,
+    rows: sliced.map(x => x.row),
+    rowNumbers: sliced.map(x => x.rowNumber),
+    filteredRows: filtered.map(x => x.row),
+    totalMatched: filtered.length,
+  }
+}
 
 // Field payload yang sudah punya definisi bawaan di BUILTIN agar tidak muncul ganda saat auto-deteksi.
 const BUILTIN_FIELDS = {
@@ -130,21 +210,52 @@ export function metricsFor(source, payload) {
   const cols = payload?.columns || [], rows = payload?.rows || []
   const numeric = cols.filter(c => rows.length && rows.every(r => r[c] === '' || r[c] == null || isNum(r[c])) && rows.some(r => isNum(r[c])))
   const text = cols.filter(c => !numeric.includes(c))
-  out[pre + 'count'] = { label: 'Jumlah baris', kind: 'number', get: (_, r) => r.length }
-  out[pre + 'table'] = { label: 'Tabel', kind: 'list', cols: cols.slice(0, 5), get: (_, r) => r.slice(0, 50).map(x => cols.slice(0, 5).map(c => x[c] ?? '')) }
-  numeric.forEach(c => { out[pre + 'sum:' + c] = { label: 'Total ' + c, kind: 'number', get: (_, r) => r.reduce((a, x) => a + (Number(x[c]) || 0), 0) } })
-  if (text[0]) numeric.forEach(c => { out[pre + 'bars:' + c] = { label: `${c} per ${text[0]}`, kind: 'bars', get: (_, r) => r.slice(0, 12).map(x => [String(x[text[0]] ?? ''), Number(x[c]) || 0]) } })
+  out[pre + 'count'] = {
+    label: 'Jumlah baris',
+    kind: 'number',
+    get: (_, r, block) => (block ? filterAndSliceRows(payload, block).totalMatched : r.length),
+  }
+  out[pre + 'table'] = {
+    label: 'Tabel',
+    kind: 'list',
+    cols,
+    eval: block => {
+      const res = filterAndSliceRows(payload, block)
+      return {
+        cols: res.cols,
+        value: res.rows.map(x => res.cols.map(c => x[c] ?? '')),
+        rowNumbers: res.rowNumbers,
+        totalMatched: res.totalMatched,
+      }
+    },
+    get: (_, r) => r.slice(0, 50).map(x => cols.map(c => x[c] ?? '')),
+  }
+  numeric.forEach(c => {
+    out[pre + 'sum:' + c] = {
+      label: 'Total ' + c,
+      kind: 'number',
+      get: (_, r, block) => (block ? filterAndSliceRows(payload, block).filteredRows : r).reduce((a, x) => a + toNum(x[c]), 0),
+    }
+  })
+  if (text[0]) numeric.forEach(c => {
+    out[pre + 'bars:' + c] = {
+      label: `${c} per ${text[0]}`,
+      kind: 'bars',
+      get: (_, r, block) => (block ? filterAndSliceRows(payload, block).rows : r).slice(0, 15).map(x => [String(x[text[0]] ?? ''), toNum(x[c])]),
+    }
+  })
   return out
 }
 
 const label = f => f.replace(/_/g, ' ').replace(/^./, c => c.toUpperCase())
 
 /** Hitung nilai metrik dari payload backend; null bila metrik tidak cocok lagi dengan datanya. */
-export function evalMetric(key, source, payload) {
+export function evalMetric(key, source, payload, block = null) {
   if (!payload) return null
   const m = metricsFor(source, payload)[key]
   if (!m) return null
-  return { ...m, value: m.get(payload.data || {}, payload.rows || []) }
+  if (m.eval) return { ...m, ...m.eval(block) }
+  return { ...m, value: m.get(payload.data || {}, payload.rows || [], block) }
 }
 
 export const sourceOf = key => (key || '').split('.')[0]

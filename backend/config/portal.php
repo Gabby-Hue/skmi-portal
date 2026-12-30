@@ -31,5 +31,6 @@ return [
         'json_api' => 'API web (JSON)',
         'google_sheet' => 'Google Sheets',
         'csv_url' => 'CSV dari URL',
+        'csv_inline' => 'CSV / Tabel tempel',
     ],
 ];

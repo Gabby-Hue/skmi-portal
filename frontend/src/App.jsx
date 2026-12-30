@@ -1,9 +1,9 @@
 import { Component, createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
 import GridLayout, { useContainerWidth, verticalCompactor } from 'react-grid-layout'
 import 'react-grid-layout/css/styles.css'
-import { PERIODS, evalMetric, fmt, metricsFor, rupiah, sourceOf } from './connectors'
-import { api, clearSourceCache, getToken, peekSourceData, resolveLink, setToken, sourceData } from './api'
-import { SYS_PAGES, MenuManager, SourcesPage, UsersPage } from './Settings'
+import { PERIODS, evalMetric, filterAndSliceRows, fmt, metricsFor, rupiah, sourceOf } from './connectors'
+import { api, clearSourceCache, getToken, peekSourceData, primeSourceData, resolveLink, setToken, sourceData, updateSourceCell } from './api'
+import { SYS_PAGES, MenuManager, MySheetsPage, SourcesPage, UsersPage } from './Settings'
 import { moveNavItem } from './navOrder'
 import ColorControls from './ColorPicker'
 import PrintReport from './PrintReport'
@@ -79,7 +79,7 @@ function blockMatchesQuery(b, q, subs, sources) {
     const per = PERIODS[source.id] ? b.periode || 'semua' : undefined
     const payload = peekSourceData(source.id, per)
     if (!payload) return true
-    const m = evalMetric(b.metric, source, payload)
+    const m = evalMetric(b.metric, source, payload, b)
     if (!m) return false
     if ((m.label || '').toLowerCase().includes(q)) return true
     if (m.sub && String(m.sub(payload.data || {})).toLowerCase().includes(q)) return true
@@ -654,6 +654,7 @@ export default function App() {
 
       <main ref={mainRef}>
         {sys === 'menu' ? <MenuManager menus={menus} save={save} sharedMenus={sharedMenus} saveShared={saveShared} canEditShared={sharedCanEdit} divisions={meta.divisions || []} users={people} onShareMenu={sharePersonalMenu} ask={ask} go={setPageId} canEdit={own} ownerName={owner.name} />
+        : sys === 'sheets' ? <MySheetsPage ask={ask} onChanged={() => { clearSourceCache(); reloadMeta() }} />
         : sys === 'sources' && user.admin ? <SourcesPage ask={ask} goUsers={() => setSys('users')} onChanged={() => { clearSourceCache(); reloadMeta() }} />
         : sys === 'users' && user.admin ? <UsersPage me={user} ask={ask} onMenusChanged={reloadShared} onChanged={(list, isSelf) => { setPeople(list); if (isSelf) api('/me').then(r => setUser(r.user)); clearSourceCache(); reloadMeta() }} onDeleted={id => setSpaces(d => { const n = { ...d }; delete n[id]; return n })} />
         : spaceErr ? <div className="start"><p className="err">Susunan menu gagal dimuat: {spaceErr}</p></div>
@@ -1010,7 +1011,7 @@ function Block({ b, editable, search = '', onChange, onDelete, subs, go, mode = 
             })())}
 
         {b.type === 'table' && (editing
-          ? <><small className="muted">Baris pertama = header, kolom dipisah ;</small><LinesInput value={lines(b.rows, ' ; ')} onParse={v => set({ rows: parse(v, ';') })} /></>
+          ? <TableEditor rows={b.rows || [['Kolom 1', 'Kolom 2'], ['', '']]} onChange={rows => set({ rows })} />
           : (() => {
               const bodyRows = b.rows.slice(1)
               const matchedRows = search ? bodyRows.filter(r => (r || []).some(c => String(c ?? '').toLowerCase().includes(search))) : bodyRows
@@ -1036,7 +1037,7 @@ function Block({ b, editable, search = '', onChange, onDelete, subs, go, mode = 
             : <p className="muted">Belum ada sub menu. Tambah lewat sidebar.</p>
         })()}
 
-        {b.type === 'data' && (editing ? <MetricSelect b={b} set={set} /> : <DataView metric={b.metric} periode={b.periode} search={search} />)}
+        {b.type === 'data' && (editing ? <MetricSelect b={b} set={set} /> : <DataView b={b} search={search} />)}
 
         {b.type === 'embed' && (editing
           ? <input placeholder="URL embed (Google Sheet publish, Form, Looker Studio)" value={b.url} onChange={e => set({ url: e.target.value })} />
@@ -1135,10 +1136,69 @@ function useSource(id, periode) {
     sourceData(id, periode, tick > 0).then(d => live && setSt({ data: d }), e => live && setSt({ error: e.message }))
     return () => { live = false }
   }, [id, periode, tick])
-  return { ...st, reload: () => setTick(t => t + 1) }
+  return { ...st, reload: () => setTick(t => t + 1), setData: data => setSt({ loading: false, data }) }
 }
 
-// Dua langkah: pilih aplikasi/sumber, lalu datanya. Hanya sumber yang boleh dilihat akun ini.
+function TableEditor({ rows, onChange }) {
+  const [rawMode, setRawMode] = useState(false)
+  const safeRows = rows.length ? rows : [['Kolom 1', 'Kolom 2'], ['', '']]
+  const colCount = Math.max(1, ...safeRows.map(r => (r || []).length))
+  const norm = safeRows.map(r => Array.from({ length: colCount }, (_, i) => String(r?.[i] ?? '')))
+
+  const setCell = (r, c, val) => onChange(norm.map((row, ri) => ri === r ? row.map((cell, ci) => ci === c ? val : cell) : row))
+  const addRow = () => onChange([...norm, Array(colCount).fill('')])
+  const delRow = r => norm.length > 1 && onChange(norm.filter((_, ri) => ri !== r))
+  const addCol = () => onChange(norm.map((row, ri) => [...row, ri === 0 ? 'Kolom ' + (colCount + 1) : '']))
+  const delCol = c => colCount > 1 && onChange(norm.map(row => row.filter((_, ci) => ci !== c)))
+
+  return (
+    <div className="tbl-edit">
+      <div className="tbl-edit-bar">
+        <button type="button" className="ghost xs" onClick={() => setRawMode(!rawMode)}>{rawMode ? 'Mode tabel visual' : 'Mode teks (;)'}</button>
+        {!rawMode && <>
+          <button type="button" className="ghost xs" onClick={addRow}>+ Baris</button>
+          <button type="button" className="ghost xs" onClick={addCol}>+ Kolom</button>
+        </>}
+      </div>
+      {rawMode ? (
+        <><small className="muted">Baris pertama = header, kolom dipisah ;</small><LinesInput value={lines(norm, ' ; ')} onParse={v => onChange(parse(v, ';'))} /></>
+      ) : (
+        <div className="tbl-edit-scroll">
+          <table className="tbl-edit-grid">
+            <thead>
+              <tr>
+                {norm[0].map((h, ci) => (
+                  <th key={ci}>
+                    <div className="tbl-cell-h">
+                      <input value={h} onChange={e => setCell(0, ci, e.target.value)} aria-label={'Header kolom ' + (ci + 1)} />
+                      {colCount > 1 && <button type="button" className="ghost xs danger" title="Hapus kolom" onClick={() => delCol(ci)}>×</button>}
+                    </div>
+                  </th>
+                ))}
+                <th />
+              </tr>
+            </thead>
+            <tbody>
+              {norm.slice(1).map((row, rOff) => {
+                const ri = rOff + 1
+                return (
+                  <tr key={ri}>
+                    {row.map((val, ci) => (
+                      <td key={ci}><input value={val} onChange={e => setCell(ri, ci, e.target.value)} aria-label={`Baris ${ri} kolom ${ci + 1}`} /></td>
+                    ))}
+                    <td><button type="button" className="ghost xs danger" title="Hapus baris" onClick={() => delRow(ri)}>×</button></td>
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  )
+}
+
+// Dua langkah: pilih aplikasi/sumber, lalu datanya (plus kolom & filter baris untuk spreadsheet).
 function MetricSelect({ b, set }) {
   const { sources } = useContext(MetaCtx)
   const [src, setSrc] = useState(sourceOf(b.metric) || sources[0]?.id || '')
@@ -1147,6 +1207,25 @@ function MetricSelect({ b, set }) {
   if (!sources.length) return <p className="muted">Akun ini belum punya akses ke data aplikasi.</p>
   const list = source && st.data ? Object.entries(metricsFor(source, st.data)) : []
   const waiting = source && !st.data && !st.error
+  const isRows = source?.kind === 'rows'
+  const allCols = st.data?.columns || []
+  const isTableMetric = b.metric === src + '.table'
+  const activeCols = Array.isArray(b.cols) && b.cols.length ? b.cols.filter(c => allCols.includes(c)) : allCols
+  const toggleCol = col => {
+    const base = activeCols.length ? activeCols : allCols
+    const next = base.includes(col) ? base.filter(c => c !== col) : allCols.filter(c => base.includes(c) || c === col)
+    set({ cols: next.length === allCols.length ? undefined : next })
+  }
+  const copyToEditableTable = () => {
+    if (!st.data) return
+    const res = filterAndSliceRows(st.data, b)
+    if (!res.cols.length) return
+    set({
+      type: 'table',
+      title: b.title || source.name,
+      rows: [res.cols, ...res.rows.map(r => res.cols.map(c => String(r?.[c] ?? '')))],
+    })
+  }
   return (
     <div className="metricpick">
       <label>Ambil dari
@@ -1158,7 +1237,7 @@ function MetricSelect({ b, set }) {
       {source && <label>Data
         {waiting ? <small className="muted">Memuat daftar data...</small>
           : st.error ? <small className="err">{st.error}</small>
-          : <select value={list.some(([k]) => k === b.metric) ? b.metric : ''} onChange={e => { const m = list.find(([k]) => k === e.target.value)?.[1]; set({ metric: e.target.value, title: m ? m.label : b.title }) }}>
+          : <select value={list.some(([k]) => k === b.metric) ? b.metric : ''} onChange={e => { const m = list.find(([k]) => k === e.target.value)?.[1]; set({ metric: e.target.value, title: m ? m.label : b.title, cols: undefined }) }}>
               <option value="">Pilih data</option>
               {list.map(([k, m]) => <option key={k} value={k}>{m.label}</option>)}
             </select>}
@@ -1168,6 +1247,59 @@ function MetricSelect({ b, set }) {
           {Object.entries(PERIODS[src]).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
         </select>
       </label>}
+      {isRows && st.data && allCols.length > 0 && b.metric && sourceOf(b.metric) === src && (
+        <details className="metric-adv" open={isTableMetric || !!b.filter_col}>
+          <summary>Atur kolom &amp; filter baris</summary>
+          <div className="metric-adv-body">
+            {isTableMetric && (
+              <div className="colpick">
+                <div className="colpick-head">
+                  <span>Kolom tampil ({activeCols.length}/{allCols.length})</span>
+                  {Array.isArray(b.cols) && <button type="button" className="link" onClick={() => set({ cols: undefined })}>Semua</button>}
+                </div>
+                <div className="colpick-list">
+                  {allCols.map(c => (
+                    <label key={c} className="check">
+                      <input type="checkbox" checked={activeCols.includes(c)} onChange={() => toggleCol(c)} />
+                      <span>{c}</span>
+                    </label>
+                  ))}
+                </div>
+              </div>
+            )}
+            <label>Filter kolom
+              <select value={b.filter_col || ''} onChange={e => set({ filter_col: e.target.value || undefined })}>
+                <option value="">Tanpa filter</option>
+                {allCols.map(c => <option key={c} value={c}>{c}</option>)}
+              </select>
+            </label>
+            {b.filter_col && (
+              <div className="filter-row">
+                <select value={b.filter_op || 'contains'} onChange={e => set({ filter_op: e.target.value })} aria-label="Kondisi filter">
+                  <option value="contains">Mengandung</option>
+                  <option value="equals">Sama dengan</option>
+                  <option value="not_equals">Tidak sama</option>
+                  <option value="gt">Lebih besar (&gt;)</option>
+                  <option value="lt">Lebih kecil (&lt;)</option>
+                  <option value="not_empty">Tidak kosong</option>
+                </select>
+                {(b.filter_op || 'contains') !== 'not_empty' && (
+                  <input value={b.filter_val || ''} onChange={e => set({ filter_val: e.target.value })} placeholder="Nilai filter..." />
+                )}
+              </div>
+            )}
+            {isTableMetric && (
+              <div className="range-row">
+                <label>Mulai baris<input type="number" min="1" max="500" value={b.row_start || 1} onChange={e => set({ row_start: Math.max(1, Number(e.target.value) || 1) })} /></label>
+                <label>Maks baris<input type="number" min="1" max="500" value={b.row_limit || 50} onChange={e => set({ row_limit: Math.max(1, Math.min(500, Number(e.target.value) || 50)) })} /></label>
+              </div>
+            )}
+            {isTableMetric && (
+              <button type="button" className="ghost xs" onClick={copyToEditableTable}>Salin jadi blok Tabel (edit bebas di portal)</button>
+            )}
+          </div>
+        </details>
+      )}
       {source && <label>Link halaman data (opsional)
         <input type="url" value={b.url || ''} onChange={e => set({ url: e.target.value })} placeholder={source.web_url || 'https://...'} />
         <small className="muted">Dibuka saat kartu diklik.{source.web_url ? ` Kosongkan untuk memakai ${source.web_url}.` : ' Isi URL halaman data di web asli, atau atur alamat web di Sumber data.'}</small>
@@ -1217,29 +1349,92 @@ function IconModal({ title, value, onPick, onClose }) {
   )
 }
 
-function DataView({ metric, periode, search = '' }) {
+function DataView({ b, search = '' }) {
+  const metric = b?.metric, periode = b?.periode
   const { sources } = useContext(MetaCtx)
   const source = sources.find(s => s.id === sourceOf(metric))
   const per = source && PERIODS[source.id] ? periode || 'semua' : undefined
   const st = useSource(source && metric ? source.id : null, per)
+  const [cellMode, setCellMode] = useState(false)
+  const [editingCell, setEditingCell] = useState(null) // { rowNum, col, val }
+  const [savingCell, setSavingCell] = useState(false)
+  const [cellErr, setCellErr] = useState('')
   if (!metric) return <p className="muted">Belum memilih data. Klik Edit.</p>
   if (!source) return <p className="muted">Anda tidak punya akses ke data ini, atau sumbernya nonaktif.</p>
   if (st.error) return <div className="dataview"><p className="err small">{st.error}</p><button type="button" className="ghost xs retry" onClick={st.reload}>Coba lagi</button></div>
   // Belum ada data (baru dimuat atau sumber baru diketahui): tampilkan kerangka, jangan hitung apa pun.
   if (!st.data) return <div className="dataview"><div className="skeleton" /><div className="skeleton short" /></div>
-  const m = evalMetric(metric, source, st.data)
+  const m = evalMetric(metric, source, st.data, b)
   if (!m) return <p className="muted">Data ini tidak ada lagi di {source.name}. Pilih ulang lewat Edit.</p>
   const v = m.value, d = st.data
+  const canEditCells = !!(source.editable && m.kind === 'list' && Array.isArray(m.rowNumbers) && m.rowNumbers.some(Boolean))
   const at = new Date(d.data?.updated_at || d.fetched_at)
   // Hari ini cukup jam, supaya muat di kartu kecil.
   const when = isNaN(at) ? '-' : at.toDateString() === new Date().toDateString() ? at.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }) : at.toLocaleString('id-ID', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
   const state = d.sample ? 'contoh' : d.stale ? 'lama' : 'live'
-  const foot = <small className={'datafoot ' + state} title={state === 'contoh' ? 'Data contoh: alamat atau token sumber ini belum diisi di backend portal.' : d.stale ? 'Data lama: sumber sedang tidak bisa diakses. ' + (d.error || '') : ''}><i className={'dot' + (d.sample ? ' sample' : d.stale ? ' stale' : '')} /><span className="src">{source.name}{per && per !== 'semua' ? ', ' + PERIODS[source.id][per].toLowerCase() : ''}{state === 'contoh' ? ', data contoh' : state === 'lama' ? ', data lama' : ''}, </span>{when}<button type="button" className="refresh" title="Ambil ulang data dari sumber" aria-label={'Segarkan data ' + source.name} disabled={st.loading} onClick={st.reload}><Icon name="t_refresh" /></button></small>
-  if (m.kind === 'list' && !v.length) return <div className="dataview"><p className="muted">Belum ada data periode ini.</p>{foot}</div>
+  const foot = (
+    <small className={'datafoot ' + state} title={state === 'contoh' ? 'Data contoh: alamat atau token sumber ini belum diisi di backend portal.' : d.stale ? 'Data lama: sumber sedang tidak bisa diakses. ' + (d.error || '') : ''}>
+      <i className={'dot' + (d.sample ? ' sample' : d.stale ? ' stale' : '')} />
+      <span className="src">{source.name}{per && per !== 'semua' ? ', ' + PERIODS[source.id][per].toLowerCase() : ''}{state === 'contoh' ? ', data contoh' : state === 'lama' ? ', data lama' : ''}, </span>
+      {when}
+      {canEditCells && <button type="button" className={'link cell-toggle' + (cellMode ? ' on' : '')} onClick={e => { e.stopPropagation(); setCellMode(!cellMode); setEditingCell(null); setCellErr('') }}>{cellMode ? 'Selesai edit' : 'Edit sel'}</button>}
+      <button type="button" className="refresh" title="Ambil ulang data dari sumber" aria-label={'Segarkan data ' + source.name} disabled={st.loading} onClick={st.reload}><Icon name="t_refresh" /></button>
+    </small>
+  )
+  const commitCell = async () => {
+    if (!editingCell || savingCell) return
+    setSavingCell(true); setCellErr('')
+    try {
+      const nextPayload = await updateSourceCell(source.id, { row_number: editingCell.rowNum, column: editingCell.col, value: editingCell.val })
+      primeSourceData(source.id, nextPayload, per)
+      st.setData(nextPayload)
+      setEditingCell(null)
+    } catch (e) {
+      setCellErr(e.message)
+    } finally {
+      setSavingCell(false)
+    }
+  }
+  if (m.kind === 'list' && !v.length) return <div className="dataview"><p className="muted">Belum ada data atau tidak ada baris yang cocok filter.</p>{foot}</div>
   if (m.kind === 'list') {
-    const matched = search ? v.filter(r => (r || []).some(c => String(c ?? '').toLowerCase().includes(search))) : v
-    const shown = matched.length ? matched : v
-    return <div className="dataview"><table><thead><tr>{m.cols.map(c => <th key={c}>{c}</th>)}</tr></thead><tbody>{shown.map((r, i) => <tr key={i}>{r.map((c, j) => <td key={j}>{c}</td>)}</tr>)}</tbody></table>{foot}</div>
+    const indexed = v.map((r, i) => ({ r, rowNum: m.rowNumbers?.[i] ?? null }))
+    const matched = search ? indexed.filter(x => (x.r || []).some(c => String(c ?? '').toLowerCase().includes(search))) : indexed
+    const shown = matched.length ? matched : indexed
+    return (
+      <div className="dataview" onClick={cellMode ? e => e.stopPropagation() : undefined}>
+        {cellErr && <p className="err small">{cellErr}</p>}
+        <table>
+          <thead><tr>{m.cols.map(c => <th key={c}>{c}</th>)}</tr></thead>
+          <tbody>
+            {shown.map((item, i) => (
+              <tr key={i}>
+                {item.r.map((c, j) => {
+                  const colName = m.cols[j]
+                  const isEditingThis = cellMode && editingCell && editingCell.rowNum === item.rowNum && editingCell.col === colName
+                  const clickable = cellMode && item.rowNum
+                  return (
+                    <td key={j} className={clickable ? 'cell-editable' : undefined} onClick={clickable && !isEditingThis ? () => { setCellErr(''); setEditingCell({ rowNum: item.rowNum, col: colName, val: String(c ?? '') }) } : undefined}>
+                      {isEditingThis ? (
+                        <input
+                          className="cell-input"
+                          autoFocus
+                          disabled={savingCell}
+                          value={editingCell.val}
+                          onChange={e => setEditingCell({ ...editingCell, val: e.target.value })}
+                          onBlur={commitCell}
+                          onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); commitCell() } if (e.key === 'Escape') { e.stopPropagation(); setEditingCell(null) } }}
+                        />
+                      ) : c}
+                    </td>
+                  )
+                })}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        {foot}
+      </div>
+    )
   }
   if (m.kind === 'bars') { const max = Math.max(1, ...v.map(r => r[1])); return <div className="dataview"><div className="bars">{v.map(([l, n], i) => <div key={l + i} className="bar" title={`${l}: ${fmt(n)}`}><b>{n >= 1e6 ? rupiah(n).replace('Rp ', '') : n}</b><i style={{ height: (n / max * 100) + '%' }} /><span>{l}</span></div>)}</div>{foot}</div> }
   const big = m.kind === 'currency' ? rupiah(v) : m.kind === 'percent' ? v.toLocaleString('id-ID') + '%' : m.kind === 'ratio' ? <>{v[0]}<small> / {v[1]}</small></> : fmt(v)

@@ -10,6 +10,7 @@ const swap = (arr, i, j) => { if (j < 0 || j >= arr.length) return; [arr[i], arr
 
 export const SYS_PAGES = {
   menu: { title: 'Kelola menu', icon: 'menu', admin: false },
+  sheets: { title: 'Spreadsheet Saya', icon: 'sheet', admin: false },
   sources: { title: 'Sumber data', icon: 'database', admin: true },
   users: { title: 'Pengguna & akses', icon: 'users', admin: true },
 }
@@ -204,16 +205,21 @@ export function MenuManager({ menus, save, sharedMenus = [], saveShared, canEdit
 }
 
 /* ---------- Sumber data ---------- */
-const TYPE_ICON = { skmi: 'building', json_api: 't_embed', google_sheet: 'sheet', csv_url: 'doc' }
+const TYPE_ICON = { skmi: 'building', json_api: 't_embed', google_sheet: 'sheet', csv_url: 'doc', csv_inline: 't_table' }
 // Aplikasi bawaan memakai ikon yang sama dengan halaman login, supaya tiap aplikasi mudah dikenali.
 const PRESET_ICON = { presensi: 'calendar', marketing: 'chart', quotation: 'doc' }
 const TYPE_HINT = {
   skmi: 'Endpoint ringkasan aplikasi SKMI (GET, header X-Portal-Token). Lihat docs/kontrak-endpoint.md.',
   json_api: 'Alamat API yang membalas daftar data JSON. Header seperti Authorization disimpan terenkripsi di server.',
-  google_sheet: 'Link Google Sheets biasa. Sheet harus dibagikan "Siapa saja yang memiliki link".',
-  csv_url: 'Alamat file CSV. Baris pertama dipakai sebagai nama kolom.',
+  google_sheet: 'Link Google Sheets. Bisa memakai mode Privat (Akun Google / Service Account) atau Publik.',
+  csv_url: 'Alamat file CSV. Baris header dapat diatur jika ada judul di baris atas.',
+  csv_inline: 'Tempel langsung tabel dari Excel/Spreadsheet (dipisah koma, titik koma, atau tab) atau unggah file .csv.',
 }
-const blankSource = { name: '', type: 'google_sheet', url: '', web_url: '', token: '', clear_token: false, headers: [], data_path: '', refresh_minutes: 5, enabled: true }
+const blankSource = {
+  name: '', type: 'google_sheet', url: '', web_url: '', auth_mode: 'public',
+  sheet_name: '', header_row: 1, allow_edit: false, csv_text: '',
+  token: '', clear_token: false, headers: [], data_path: '', refresh_minutes: 5, enabled: true,
+}
 
 function useLoad(fn) {
   const [st, setSt] = useState({ loading: true })
@@ -222,11 +228,148 @@ function useLoad(fn) {
   return [st, reload]
 }
 const loadSources = () => api('/sources')
+const loadMySources = () => api('/my-sources')
 const loadUsers = () => api('/users')
+
+export function MySheetsPage({ ask, onChanged }) {
+  const [st, reload] = useLoad(loadMySources)
+  const [form, setForm] = useState(null)
+  const [checks, setChecks] = useState({})
+  const [gBusy, setGBusy] = useState(false)
+  const [gMsg, setGMsg] = useState('')
+  const [gErr, setGErr] = useState('')
+  const done = () => { reload(); onChanged() }
+
+  useEffect(() => {
+    const onMsg = e => {
+      if (e.data?.type !== 'skmi-google-oauth') return
+      setGBusy(false)
+      if (e.data.ok) {
+        setGErr('')
+        setGMsg(e.data.message || 'Akun Google berhasil dihubungkan.')
+        reload()
+      } else {
+        setGErr(e.data.message || 'Gagal menghubungkan akun Google.')
+      }
+    }
+    addEventListener('message', onMsg)
+    return () => removeEventListener('message', onMsg)
+  }, [reload])
+
+  const connectGoogle = async () => {
+    setGErr(''); setGMsg(''); setGBusy(true)
+    try {
+      const r = await api('/google/connect', { method: 'POST' })
+      const pop = window.open(r.auth_url, 'skmi-google-oauth', 'width=520,height=640')
+      if (!pop) {
+        setGBusy(false)
+        setGErr('Popup diblokir browser. Izinkan popup untuk menghubungkan akun Google.')
+      }
+    } catch (e) {
+      setGBusy(false)
+      setGErr(e.message)
+    }
+  }
+
+  const disconnectGoogle = () => ask('Putuskan koneksi Google?', 'Spreadsheet privat yang memakai akun Google Anda tidak bisa disegarkan sampai dihubungkan ulang.', async () => {
+    await api('/google/disconnect', { method: 'DELETE' })
+    setGMsg(''); setGErr(''); reload()
+  })
+
+  const check = async s => {
+    setChecks(c => ({ ...c, [s.id]: { busy: true } }))
+    try { const r = await api(`/my-sources/${s.id}/refresh`, { method: 'POST' }); setChecks(c => ({ ...c, [s.id]: { ok: true, r } })); onChanged() }
+    catch (e) { setChecks(c => ({ ...c, [s.id]: { err: e.message } })) }
+  }
+
+  if (st.loading) return <><Head title="Spreadsheet Saya" /><div className="set-card"><div className="skeleton" /></div></>
+  if (st.error) return <><Head title="Spreadsheet Saya" /><p className="err">{st.error}</p></>
+  const { sources, google, types } = st.data
+
+  return (
+    <>
+      <Head title="Spreadsheet Saya" sub="Hubungkan spreadsheet pribadi per akun. Data di sini hanya muncul di portal akun Anda dan tidak terlihat akun lain.">
+        <button onClick={() => setForm({ ...blankSource, auth_mode: google.connected ? 'oauth' : 'public' })}><Icon name="plus" className="btnico" />Tambah spreadsheet</button>
+      </Head>
+
+      <section className="set-card google-card">
+        <div className="src-head">
+          <span className="src-ico"><Icon name="sheet" /></span>
+          <div>
+            <h2>Koneksi Google Pribadi</h2>
+            <small className="muted">
+              {google.connected
+                ? `Terhubung sebagai ${google.email || 'Akun Google'}. Anda bisa menarik Google Sheets privat dan mengedit sel dari portal.`
+                : google.oauth_ready
+                  ? 'Hubungkan akun Google Anda untuk mengakses Google Sheets privat tanpa membuka link ke publik.'
+                  : 'Google OAuth belum diatur oleh admin di menu Sumber data. Sementara ini Anda bisa memakai Google Sheets publik, CSV URL, atau tempel/unggah CSV.'}
+            </small>
+          </div>
+          <div className="src-foot">
+            {google.connected
+              ? <button type="button" className="ghost danger" onClick={disconnectGoogle}>Putuskan</button>
+              : <button type="button" disabled={!google.oauth_ready || gBusy} onClick={connectGoogle}>{gBusy ? 'Menunggu login...' : 'Hubungkan Google'}</button>}
+          </div>
+        </div>
+        {gMsg && <small className="ok-text">{gMsg}</small>}
+        {gErr && <small className="err">{gErr}</small>}
+      </section>
+
+      {!sources.length ? (
+        <div className="set-card">
+          <p className="muted">Belum ada spreadsheet pribadi. Klik <b>Tambah spreadsheet</b> untuk menempel link Google Sheets, URL CSV, atau isi tabel CSV/Excel.</p>
+        </div>
+      ) : (
+        <div className="set-grid">
+          {sources.map(s => {
+            const c = checks[s.id]
+            return (
+              <section key={s.id} className={'set-card src' + (s.enabled ? '' : ' off')}>
+                <div className="src-head">
+                  <span className="src-ico"><Icon name={TYPE_ICON[s.type] || 'sheet'} /></span>
+                  <div>
+                    <h2>{s.name}</h2>
+                    <small className="muted">
+                      {types[s.type] || s.type}
+                      {s.type === 'google_sheet' ? (s.auth_mode === 'oauth' ? ' · Privat (Google Saya)' : ' · Publik') : ''}
+                      {s.sheet_name ? ` · Tab ${s.sheet_name}` : ''}
+                    </small>
+                  </div>
+                  <label className="switch" title={s.enabled ? 'Aktif' : 'Nonaktif'}>
+                    <input type="checkbox" checked={s.enabled} onChange={async e => { await api(`/my-sources/${s.id}`, { method: 'PUT', body: { ...s, enabled: e.target.checked } }); done() }} /><i aria-hidden="true" />
+                    <span className="sr">Aktifkan {s.name}</span>
+                  </label>
+                </div>
+                <div className="src-stats">
+                  <div><small className="muted">Status</small><b>{!s.enabled ? <span className="chip bad">Nonaktif</span> : s.status?.ok === false ? <span className="chip bad">Gagal</span> : s.status?.ok ? <span className="chip ok">Tersambung</span> : <span className="chip warn">Belum dicek</span>}</b></div>
+                  <div><small className="muted">Header</small><b>Baris {s.header_row || 1}</b></div>
+                  <div><small className="muted">Edit sel</small><b>{s.editable ? 'Aktif' : 'Baca saja'}</b></div>
+                </div>
+                {s.url && <div className="field"><span>Alamat</span><small className="muted src-url">{s.url}</small></div>}
+                {s.enabled && s.status?.ok === false && <p className="set-err small">{s.status.error}</p>}
+                <div className="src-foot">
+                  <button className="ghost" disabled={c?.busy} onClick={() => check(s)}>{c?.busy ? 'Mengambil...' : 'Ambil data sekarang'}</button>
+                  <button className="ghost" onClick={() => setForm({ ...blankSource, ...s })}>Ubah</button>
+                  <button className="ghost danger" onClick={() => ask(`Hapus ${s.name}?`, 'Blok yang memakai spreadsheet ini akan kosong.', async () => { await api(`/my-sources/${s.id}`, { method: 'DELETE' }); done() })}>Hapus</button>
+                </div>
+                {c?.ok && <small className="ok-text">Berhasil{c.r.total_rows ? `, ${c.r.total_rows} baris` : ''}.</small>}
+                {c?.err && <small className="err">{c.err}</small>}
+              </section>
+            )
+          })}
+        </div>
+      )}
+
+      {form && <SourceForm init={form} types={types} scope="personal" google={google} onClose={() => setForm(null)} onSaved={() => { setForm(null); done() }} />}
+    </>
+  )
+}
 
 export function SourcesPage({ ask, goUsers, onChanged }) {
   const [st, reload] = useLoad(loadSources)
+  const [gCfg, reloadGCfg] = useLoad(() => api('/google/config'))
   const [form, setForm] = useState(null) // null | { ...source fields, id? }
+  const [gModal, setGModal] = useState(false)
   const [checks, setChecks] = useState({}) // hasil tes per sumber
   const done = () => { reload(); onChanged() }
   const check = async s => {
@@ -237,10 +380,14 @@ export function SourcesPage({ ask, goUsers, onChanged }) {
   if (st.loading) return <><Head title="Sumber data" /><div className="set-card"><div className="skeleton" /></div></>
   if (st.error) return <><Head title="Sumber data" /><p className="err">{st.error}</p></>
   const { sources, types } = st.data
+  const google = gCfg.data || {}
   return (
     <>
       <Head title="Sumber data" sub="Aplikasi perusahaan, Google Sheets, CSV, atau API yang angkanya tampil di blok Data aplikasi. Isi alamat dan token di sini; rahasia disimpan terenkripsi di server dan tidak pernah dikirim ke browser.">
-        <button onClick={() => setForm({ ...blankSource })}><Icon name="plus" className="btnico" />Tambah sumber</button>
+        <div className="pagehead-acts">
+          <button type="button" className="ghost" onClick={() => setGModal(true)}><Icon name="sheet" className="btnico" />Integrasi Google Privat</button>
+          <button onClick={() => setForm({ ...blankSource })}><Icon name="plus" className="btnico" />Tambah sumber</button>
+        </div>
       </Head>
       <div className="set-grid">
         {sources.map(s => {
@@ -249,7 +396,7 @@ export function SourcesPage({ ask, goUsers, onChanged }) {
             <section key={s.id} className={'set-card src' + (s.enabled ? '' : ' off')}>
               <div className="src-head">
                 <span className="src-ico"><Icon name={PRESET_ICON[s.id] || TYPE_ICON[s.type] || 'chart'} /></span>
-                <div><h2>{s.name}</h2><small className="muted">{types[s.type]}{s.note ? ' · ' + s.note : ''}</small></div>
+                <div><h2>{s.name}</h2><small className="muted">{types[s.type]}{s.note ? ' · ' + s.note : ''}{s.type === 'google_sheet' && s.auth_mode === 'service_account' ? ' · Service Account' : ''}</small></div>
                 <label className="switch" title={s.enabled ? 'Aktif' : 'Nonaktif'}>
                   <input type="checkbox" checked={s.enabled} onChange={async e => { await api(`/sources/${s.id}`, { method: 'PUT', body: { ...s, token: '', headers: s.headers.map(h => ({ name: h.name })), enabled: e.target.checked } }); done() }} /><i aria-hidden="true" />
                   <span className="sr">Aktifkan {s.name}</span>
@@ -261,9 +408,9 @@ export function SourcesPage({ ask, goUsers, onChanged }) {
                 <div><small className="muted">Akses</small><b>{s.access.length ? s.access.length + ' divisi' : 'Admin'}</b></div>
               </div>
               <div className="field"><span>Alamat</span>
-                <small className="muted src-url">{s.url || (s.builtin ? 'Belum diisi, memakai data contoh' : '-')}</small>
+                <small className="muted src-url">{s.url || (s.builtin ? 'Belum diisi, memakai data contoh' : s.type === 'csv_inline' ? 'CSV tempel lokal' : '-')}</small>
                 {s.web_url && <small className="muted src-url">Web: {s.web_url}</small>}
-                {s.enabled && s.url && s.status?.ok === false && <p className="set-err small">{s.status.error}</p>}
+                {s.enabled && (s.url || s.type === 'csv_inline') && s.status?.ok === false && <p className="set-err small">{s.status.error}</p>}
                 {s.pack && <small className="muted">Paket endpoint: <code>{s.pack}</code></small>}
               </div>
               <div className="field"><span>Boleh dilihat divisi</span>
@@ -281,41 +428,146 @@ export function SourcesPage({ ask, goUsers, onChanged }) {
           )
         })}
       </div>
-      {form && <SourceForm init={form} types={types} onClose={() => setForm(null)} onSaved={() => { setForm(null); done() }} />}
+      {form && <SourceForm init={form} types={types} scope="global" google={google} onClose={() => setForm(null)} onSaved={() => { setForm(null); done() }} />}
+      {gModal && <GoogleConfigDialog init={google} onClose={() => setGModal(false)} onSaved={() => { setGModal(false); reloadGCfg() }} />}
     </>
   )
 }
 
-function SourceForm({ init, types, onClose, onSaved }) {
+function GoogleConfigDialog({ init, onClose, onSaved }) {
+  const [clientId, setClientId] = useState(init.client_id || '')
+  const [clientSecret, setClientSecret] = useState('')
+  const [clearSecret, setClearSecret] = useState(false)
+  const [saJson, setSaJson] = useState('')
+  const [clearSa, setClearSa] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState('')
+  useEffect(() => { const k = e => e.key === 'Escape' && onClose(); addEventListener('keydown', k); return () => removeEventListener('keydown', k) }, [onClose])
+
+  const submit = async e => {
+    e.preventDefault(); setErr(''); setBusy(true)
+    try {
+      await api('/google/config', {
+        method: 'PUT',
+        body: {
+          client_id: clientId,
+          client_secret: clientSecret,
+          clear_client_secret: clearSecret,
+          service_account_json: saJson,
+          clear_service_account: clearSa,
+        },
+      })
+      onSaved()
+    } catch (ex) {
+      setErr(ex.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="backdrop" onClick={onClose}>
+      <form className="picker srcform" role="dialog" aria-modal="true" aria-labelledby="gc-t" onClick={e => e.stopPropagation()} onSubmit={submit}>
+        <div className="picker-head"><h2 id="gc-t">Integrasi Google Privat</h2><button type="button" className="ghost xs" onClick={onClose}>Tutup</button></div>
+        <p className="muted set-sub">Atur OAuth untuk koneksi per akun (di menu Spreadsheet Saya) atau Service Account untuk Google Sheets privat tim.</p>
+        <div className="field">
+          <span>Redirect URI OAuth (salin ke Google Cloud Console)</span>
+          <code>{init.redirect_uri || '-'}</code>
+        </div>
+        <label className="field">Google Client ID
+          <input value={clientId} onChange={e => setClientId(e.target.value)} placeholder="xxxx.apps.googleusercontent.com" />
+        </label>
+        <div className="field"><span>Google Client Secret</span>
+          <input type="password" autoComplete="new-password" value={clientSecret} onChange={e => { setClientSecret(e.target.value); setClearSecret(false) }} placeholder={init.has_client_secret ? 'Tersimpan. Isi hanya untuk mengganti.' : 'GOCSPX-...'} />
+          {init.has_client_secret && <label className="check"><input type="checkbox" checked={clearSecret} onChange={e => { setClearSecret(e.target.checked); setClientSecret('') }} />Hapus Client Secret tersimpan</label>}
+        </div>
+        <div className="field"><span>Service Account JSON (opsional, untuk sheet privat tim)</span>
+          <textarea rows={4} value={saJson} onChange={e => { setSaJson(e.target.value); setClearSa(false) }} placeholder={init.service_account_ready ? `Tersimpan (${init.service_account_email}). Tempel JSON baru atau unggah file untuk mengganti.` : '{"type":"service_account","client_email":"...","private_key":"..."}'} />
+          <label className="upload">Atau unggah file JSON Service Account
+            <input type="file" accept=".json,application/json" onChange={e => { const file = e.target.files?.[0]; if (!file) return; const r = new FileReader(); r.onload = () => { setSaJson(String(r.result || '')); setClearSa(false) }; r.readAsText(file) }} />
+          </label>
+          {init.service_account_ready && <label className="check"><input type="checkbox" checked={clearSa} onChange={e => { setClearSa(e.target.checked); setSaJson('') }} />Hapus Service Account tersimpan ({init.service_account_email})</label>}
+        </div>
+        {err && <p className="err">{err}</p>}
+        <div className="dialog-acts">
+          <button type="button" className="ghost" onClick={onClose}>Batal</button>
+          <button disabled={busy}>{busy ? 'Menyimpan...' : 'Simpan'}</button>
+        </div>
+      </form>
+    </div>
+  )
+}
+
+function SourceForm({ init, types, scope = 'global', google = {}, onClose, onSaved }) {
   const [f, setF] = useState(init), [err, setErr] = useState(''), [busy, setBusy] = useState(''), [test, setTest] = useState(null)
   useEffect(() => { const k = e => e.key === 'Escape' && onClose(); addEventListener('keydown', k); return () => removeEventListener('keydown', k) }, [onClose])
   const set = patch => { setF(x => ({ ...x, ...patch })); setTest(null) }
-  const body = () => ({ ...f, id: f.id, headers: f.type === 'json_api' ? f.headers.filter(h => h.name.trim()) : [], refresh_minutes: Number(f.refresh_minutes) || 5 })
+  const isPersonal = scope === 'personal'
+  const basePath = isPersonal ? '/my-sources' : '/sources'
+  const body = () => ({ ...f, id: f.id, header_row: Number(f.header_row) || 1, headers: f.type === 'json_api' ? f.headers.filter(h => h.name.trim()) : [], refresh_minutes: Number(f.refresh_minutes) || 5 })
   const run = async kind => {
     setErr(''); setBusy(kind)
     try {
-      if (kind === 'test') setTest(await api('/sources/test', { method: 'POST', body: body() }))
-      else { await api(f.id ? `/sources/${f.id}` : '/sources', { method: f.id ? 'PUT' : 'POST', body: body() }); onSaved() }
+      if (kind === 'test') setTest(await api(`${basePath}/test`, { method: 'POST', body: body() }))
+      else { await api(f.id ? `${basePath}/${f.id}` : basePath, { method: f.id ? 'PUT' : 'POST', body: body() }); onSaved() }
     } catch (e) { setErr(e.message) } finally { setBusy('') }
   }
   const preview = test && metricsFor({ id: 'x', kind: test.kind }, test)
   return (
     <div className="backdrop" onClick={onClose}>
       <form className="picker srcform" role="dialog" aria-modal="true" aria-labelledby="sf-t" onClick={e => e.stopPropagation()} onSubmit={e => { e.preventDefault(); run('save') }}>
-        <div className="picker-head"><h2 id="sf-t">{f.id ? 'Ubah sumber data' : 'Tambah sumber data'}</h2><button type="button" className="ghost xs" onClick={onClose}>Tutup</button></div>
+        <div className="picker-head"><h2 id="sf-t">{f.id ? 'Ubah sumber data' : isPersonal ? 'Tambah spreadsheet pribadi' : 'Tambah sumber data'}</h2><button type="button" className="ghost xs" onClick={onClose}>Tutup</button></div>
         {!f.builtin && <div className="typegrid" role="radiogroup" aria-label="Jenis sumber">
           {Object.entries(types).map(([k, l]) => <button type="button" key={k} role="radio" aria-checked={f.type === k} className={'typeopt' + (f.type === k ? ' on' : '')} onClick={() => set({ type: k })}><Icon name={TYPE_ICON[k]} />{l}</button>)}
         </div>}
         <p className="muted set-sub">{TYPE_HINT[f.type]}</p>
         <label className="field">Nama<input required value={f.name} onChange={e => set({ name: e.target.value })} placeholder="Misal Quotation, Rekap Penjualan" /></label>
-        <label className="field">{f.type === 'google_sheet' ? 'Link Google Sheets' : 'Alamat (URL)'}
-          <input value={f.url} onChange={e => set({ url: e.target.value })} required={!f.builtin} placeholder={f.type === 'skmi' ? 'https://api-aplikasi.domain.com' : f.type === 'google_sheet' ? 'https://docs.google.com/spreadsheets/d/...' : 'https://...'} />
-          {f.type === 'skmi' && <small className="muted">Cukup alamat API aplikasinya; jalur /api/portal/summary ditambahkan otomatis.{f.builtin ? ' Kosongkan untuk memakai data contoh.' : ''}</small>}
-        </label>
-        <label className="field">Alamat web aplikasi (opsional)
-          <input type="url" value={f.web_url || ''} onChange={e => set({ web_url: e.target.value })} placeholder="https://aplikasi.domain.com" />
-          <small className="muted">Dibuka saat kartu Data aplikasi diklik.{f.type === 'google_sheet' ? ' Kosongkan untuk otomatis membuka link Google Sheets.' : ''}</small>
-        </label>
+        {f.type !== 'csv_inline' && (
+          <label className="field">{f.type === 'google_sheet' ? 'Link Google Sheets' : 'Alamat (URL)'}
+            <input value={f.url} onChange={e => set({ url: e.target.value })} required={!f.builtin} placeholder={f.type === 'skmi' ? 'https://api-aplikasi.domain.com' : f.type === 'google_sheet' ? 'https://docs.google.com/spreadsheets/d/...' : 'https://...'} />
+            {f.type === 'skmi' && <small className="muted">Cukup alamat API aplikasinya; jalur /api/portal/summary ditambahkan otomatis.{f.builtin ? ' Kosongkan untuk memakai data contoh.' : ''}</small>}
+          </label>
+        )}
+        {f.type === 'google_sheet' && (
+          <div className="field-row">
+            <label className="field">Mode akses
+              <select value={f.auth_mode || 'public'} onChange={e => set({ auth_mode: e.target.value })}>
+                {isPersonal && <option value="oauth">Akun Google Saya (Privat{google.connected ? ' - Tersambung' : ' - Belum terhubung'})</option>}
+                {!isPersonal && <option value="service_account">Service Account (Privat{google.service_account_ready ? '' : ' - Belum diatur'})</option>}
+                <option value="public">Publik (Siapa saja yang memiliki link)</option>
+              </select>
+            </label>
+            <label className="field">Nama tab / sheet (opsional)
+              <input value={f.sheet_name || ''} onChange={e => set({ sheet_name: e.target.value })} placeholder="Kosong = tab pertama / gid URL" />
+            </label>
+          </div>
+        )}
+        {f.type === 'google_sheet' && (f.auth_mode === 'oauth' || f.auth_mode === 'service_account') && (
+          <label className="check">
+            <input type="checkbox" checked={!!f.allow_edit} onChange={e => set({ allow_edit: e.target.checked })} />
+            <span>Izinkan edit sel langsung dari kartu portal (butuh akses Editor di Google Sheets)</span>
+          </label>
+        )}
+        {f.type === 'csv_inline' && (
+          <div className="field"><span>Isi tabel (CSV / TSV)</span>
+            <textarea rows={6} required value={f.csv_text || ''} onChange={e => set({ csv_text: e.target.value })} placeholder={"Nama\tDivisi\tNilai\nRina\tHRD GA\tRp 1.500.000"} />
+            <label className="upload">Atau unggah file .csv / .tsv dari komputer
+              <input type="file" accept=".csv,.tsv,.txt,text/csv" onChange={e => { const file = e.target.files?.[0]; if (!file) return; const r = new FileReader(); r.onload = () => set({ csv_text: String(r.result || ''), name: f.name || file.name.replace(/\.[^.]+$/, '') }); r.readAsText(file) }} />
+            </label>
+          </div>
+        )}
+        {['google_sheet', 'csv_url', 'csv_inline'].includes(f.type) && (
+          <label className="field narrow">Baris header (judul kolom)
+            <input type="number" min="1" max="50" value={f.header_row || 1} onChange={e => set({ header_row: e.target.value })} />
+            <small className="muted">Isi 2 atau 3 jika baris paling atas berisi judul laporan.</small>
+          </label>
+        )}
+        {f.type !== 'csv_inline' && (
+          <label className="field">Alamat web aplikasi (opsional)
+            <input type="url" value={f.web_url || ''} onChange={e => set({ web_url: e.target.value })} placeholder="https://aplikasi.domain.com" />
+            <small className="muted">Dibuka saat kartu Data aplikasi diklik.{f.type === 'google_sheet' ? ' Kosongkan untuk otomatis membuka link Google Sheets.' : ''}</small>
+          </label>
+        )}
         {f.type === 'skmi' && <label className="field">Token portal (X-Portal-Token)
           <input type="password" autoComplete="new-password" value={f.token} onChange={e => set({ token: e.target.value, clear_token: false })} placeholder={f.has_token ? 'Tersimpan. Isi hanya untuk mengganti.' : 'Sama dengan PORTAL_TOKEN di .env aplikasi sumber'} />
           {f.has_token && <span className="check"><input type="checkbox" checked={f.clear_token} onChange={e => set({ clear_token: e.target.checked, token: '' })} />Hapus token tersimpan</span>}
@@ -334,6 +586,14 @@ function SourceForm({ init, types, onClose, onSaved }) {
         <label className="field narrow">Segarkan tiap (menit)<input type="number" min="1" max="1440" value={f.refresh_minutes} onChange={e => set({ refresh_minutes: e.target.value })} /></label>
         {test && <div className="testres">
           <b className="ok-text">Koneksi berhasil{test.sample ? ' (data contoh)' : ''}.</b>
+          {test.tabs?.length > 0 && (
+            <div className="tags">
+              <small className="muted">Tab ditemukan:</small>
+              {test.tabs.map(t => (
+                <button type="button" key={t.sheetId} className={'divchip' + ((f.sheet_name || test.active_tab) === t.title ? ' on' : '')} onClick={() => set({ sheet_name: t.title })}>{t.title}</button>
+              ))}
+            </div>
+          )}
           {test.kind === 'rows' ? <small className="muted">{test.total_rows} baris, kolom: {test.columns.join(', ')}</small> : <small className="muted">Isi: {Object.keys(test.data || {}).join(', ')}</small>}
           <small className="muted">Data yang bisa dipilih di blok: {Object.values(preview).map(m => m.label).join(', ') || 'belum ada angka'}</small>
         </div>}

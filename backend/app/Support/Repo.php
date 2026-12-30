@@ -42,15 +42,30 @@ class Repo
         ];
     }
 
+    /** Hanya sumber global (untuk halaman Sumber data admin). */
+    public static function globalSources(): array
+    {
+        return array_values(array_filter(self::sources(), fn ($s) => empty($s['owner_id'])));
+    }
+
+    /** Sumber pribadi milik satu akun. */
+    public static function personalSources(int $userId): array
+    {
+        return array_values(array_filter(self::sources(), fn ($s) => (int) ($s['owner_id'] ?? 0) === $userId));
+    }
+
     public static function findSource(string $id): ?array
     {
         foreach (self::sources() as $s) if ($s['id'] === $id) return $s;
         return null;
     }
 
-    /** Aturan akses: admin melihat semua; selain itu divisi harus dicentang untuk sumber itu. */
+    /** Aturan akses: sumber pribadi hanya untuk pemiliknya; sumber global mengikuti admin/divisi. */
     public static function canSee(User $user, array $source): bool
     {
+        if (! empty($source['owner_id'])) {
+            return (int) $source['owner_id'] === (int) $user->id;
+        }
         if ($user->is_admin) return true;
         if (! ($source['enabled'] ?? true)) return false;
         return in_array($user->division, self::settings()['access'][$source['id']] ?? [], true);
@@ -65,9 +80,17 @@ class Repo
     /** Sumber tanpa rahasia: token dan nilai header tidak pernah dikirim ke browser. */
     public static function publicSource(array $s, bool $admin): array
     {
+        $authMode = (string) ($s['auth_mode'] ?? 'public');
+        $editable = ($s['type'] ?? '') === 'google_sheet'
+            && in_array($authMode, ['oauth', 'service_account'], true)
+            && ! empty($s['allow_edit']);
+
         $out = [
             'id' => $s['id'], 'name' => $s['name'], 'type' => $s['type'], 'kind' => self::kind($s),
             'enabled' => (bool) ($s['enabled'] ?? true), 'builtin' => (bool) ($s['builtin'] ?? false),
+            'owner_id' => ! empty($s['owner_id']) ? (int) $s['owner_id'] : null,
+            'auth_mode' => $authMode,
+            'editable' => $editable,
             'periods' => $s['periods'] ?? [],
             'web_url' => ($s['web_url'] ?? '') !== '' ? $s['web_url'] : (($s['type'] ?? '') === 'google_sheet' ? ($s['url'] ?? '') : ''),
         ];
@@ -75,6 +98,10 @@ class Repo
 
         return $out + [
             'url' => $s['url'] ?? '',
+            'sheet_name' => $s['sheet_name'] ?? '',
+            'header_row' => max(1, (int) ($s['header_row'] ?? 1)),
+            'allow_edit' => ! empty($s['allow_edit']),
+            'csv_text' => $s['csv_text'] ?? '',
             'has_token' => ! empty($s['token']),
             'headers' => array_map(fn ($h) => ['name' => $h['name'], 'has_value' => ($h['value'] ?? '') !== ''], $s['headers'] ?? []),
             'data_path' => $s['data_path'] ?? null,
